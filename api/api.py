@@ -48,14 +48,14 @@ try:
 
     app.include_router(
         epias,
-        prefix="/api/v1/epias",
+        prefix="/epias",
         tags=["epias"],
         include_in_schema=True
     )
 
     app.include_router(
         visual_crossing,
-        prefix="/api/v1/visual_crossing",
+        prefix="/visual_crossing",
         tags=["visual_crossing"],
         include_in_schema=True
     )

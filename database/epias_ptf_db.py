@@ -1,3 +1,5 @@
+from unittest import result
+
 from sqlalchemy import text
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
@@ -87,3 +89,41 @@ def get_ptf_values(
     )
 
     return [dict(row) for row in result.mappings().all()]
+
+def get_ptf_summary(
+        db: Session,
+        date: date
+):
+    result = db.execute(
+        text(f"""
+            SELECT * FROM ptf_data
+            WHERE DATE(measurement_time) = :date
+            ORDER BY measurement_time DESC;
+        """), {"date": date}
+    )
+
+    rows = [dict(row) for row in result.mappings().all()]
+
+    if not rows:
+        return {
+            "count": 0,
+            "min_price": None,
+            "min_time": None,
+            "max_price": None,
+            "max_time": None,
+            "average_price": None
+        }
+
+    min_row = min(rows, key=lambda x: x["price"])
+    max_row = max(rows, key=lambda x: x["price"])
+
+    avg_price = sum(row["price"] for row in rows) / len(rows)
+
+    return {
+        "count": len(rows),
+        "min_price": float(min_row["price"]),
+        "min_time": min_row["measurement_time"],
+        "max_price": float(max_row["price"]),
+        "max_time": max_row["measurement_time"],
+        "average_price": round(float(avg_price), 2)
+    }

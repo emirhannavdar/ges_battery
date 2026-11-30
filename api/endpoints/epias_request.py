@@ -1,4 +1,4 @@
-﻿from datetime import datetime
+﻿from datetime import datetime, date
 
 import requests
 import logging
@@ -13,7 +13,7 @@ from api.response.response import _RestApi
 from api.response.epias_response_model import PTFData, KPTFData
 from auth.auth import User, get_current_user, get_current_active_user
 from database.database import get_db
-from database.epias_ptf_db import save_epias_pt_data, get_ptf_values
+from database.epias_ptf_db import save_epias_pt_data, get_ptf_values, get_ptf_summary
 from auth.roles import admin_require_roles, operator_require_roles
 from api.errors.exceptions import ExternalServiceError
 
@@ -69,6 +69,21 @@ def ptf(
 
     except requests.exceptions.RequestException as e:
         handle_request_error(e, service_name="EPİAŞ PTF Data")
+
+@epias.get('/PTF/Summary/{date}',)
+def GetPtfSummary(
+        date: date,
+        db: Session = Depends(get_db),
+        current_user: User = Depends(get_current_user),
+        active_user: User = Depends(get_current_active_user),
+        user: dict = Depends(admin_require_roles())
+):
+    result = get_ptf_summary(
+        db=db,
+        date=date
+    )
+
+    return result
 
 @epias.get('/PTF/{startDate}/{endDate}')
 def GetPtfValues(

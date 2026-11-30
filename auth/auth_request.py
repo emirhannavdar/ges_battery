@@ -25,7 +25,7 @@ auth = APIRouter()
 
 redis_client = redis.Redis(host="localhost", port=6379, db=0, decode_responses=True)
 MAX_ATTEMPTS = Config._MAX_ATTEMPTS
-BLOCK_DURATION = int(Config._BLOCK_DURATION)
+BLOCK_DURATION = Config._BLOCK_DURATION
 
 logger = logging.getLogger(__name__)
 
@@ -86,9 +86,7 @@ async def login(
         if current_attempts == 1:
             redis_client.expire(redis_key, BLOCK_DURATION)
 
-        # str() olmaması lazım diğer taraflar hata veriyor
-
-        if str(current_attempts)>=MAX_ATTEMPTS:
+        if current_attempts>=MAX_ATTEMPTS:
             logger.info(f"{current_attempts} kere hatalı giriş yapıldı, Kullanıcı bloklandı.")
             return JSONResponse(
                 status_code=429,

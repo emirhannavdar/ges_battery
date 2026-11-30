@@ -1,5 +1,6 @@
 import os
 
+import cur
 from dotenv import load_dotenv
 from sqlalchemy import text, create_engine
 from sqlalchemy.orm import sessionmaker, Session

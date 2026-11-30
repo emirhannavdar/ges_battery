@@ -19,3 +19,6 @@ class _RestApi(BaseModel, Generic[T]):
     def error(cls, message: str, code: Optional[int] = None):
         return cls(success=False, data=None, errorCode=code, message=message)
 
+    @classmethod
+    def logout(cls, message: str, code: Optional[int] = None):
+        return cls(success=True, data=None, errorCode=code, message=message)

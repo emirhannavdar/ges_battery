@@ -1,6 +1,7 @@
 import logging
 import pathlib
 import jwt
+from requests import session
 
 from api.config.config import _ACTIVE_KEY_ID, _XSECRET_KEYS
 from uuid import uuid4, UUID
@@ -41,6 +42,7 @@ class User(BaseModel):
 
 class UserInDB(User):
     hashed_password: str | None = None
+    refresh_jti: UUID | None = None
 
 
 class UserAuth:
@@ -53,7 +55,9 @@ class UserAuth:
             db: Session,
             user_id: int,
             role: str,
-            token_type: str = "access"
+            token_type: str = "access",
+            *,
+            sid: str | None = None
     ):
         now = datetime.now(timezone.utc)
 
@@ -77,6 +81,11 @@ class UserAuth:
             "aud": "ges-api",   #tokenın kullanılacağı servis
             "type": token_type
         }
+
+        if token_type == "access":
+            if not sid:
+                raise ValueError("Access token için sid zorunlur.")
+            payload["sid"] = sid
 
         token = jwt.encode(
             payload,
@@ -142,7 +151,7 @@ class UserAuth:
         try:
             result = db.execute(
                 text("""
-                    SELECT id, username, full_name, email, role, disabled
+                    SELECT id, username, full_name, email, role, disabled, refresh_jti
                     FROM users
                     WHERE id = :id
                 """),
@@ -178,7 +187,7 @@ class UserAuth:
                 issuer="bayraktarsolar",
                 options={
                     "require": [
-                        "sub", "exp", "iat", "nbf", "iss", "aud", "type"
+                        "sub", "exp", "iat", "nbf", "iss", "aud", "type", "sid"
                     ]
                 }
             )
@@ -229,6 +238,20 @@ class UserAuth:
 
         if user.disabled:
             raise AuthenticationError("Kullancı aktif değil")
+
+        sid = payload["sid"]
+
+        if not isinstance(sid, str):
+            raise AuthenticationError("Geçersiz oturum kimliği.")
+
+        try:
+            session_id = UUID(sid)
+        except ValueError as exc:
+            raise AuthenticationError("Geçersiz oturum kimliği.") from exc
+
+        if user.refresh_jti != session_id:
+            raise AuthenticationError("Oturum geçersiz veya kapatılmış.")
+
 
         return User(
             **user.model_dump(

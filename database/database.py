@@ -1,4 +1,6 @@
 import os
+from unittest import result
+from uuid import UUID
 
 import cur
 from dotenv import load_dotenv
@@ -99,3 +101,13 @@ def get_user_db_full(db, user_id: int):
     )
 
     return result.mappings().first()
+
+def user_logout(db, user_id: int, refresh_jti: UUID) -> None:
+    db.execute(
+        text("""
+            UPDATE users
+            SET refresh_jti = NULL
+            WHERE id = :user_id AND refresh_jti = :refresh_jti
+        """), {"user_id": user_id, "refresh_jti": refresh_jti}
+    )
+    db.commit()

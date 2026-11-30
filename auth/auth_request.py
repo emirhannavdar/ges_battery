@@ -1,6 +1,8 @@
 import logging
 import pathlib
 import string
+from uuid import UUID
+
 import redis
 
 from typing import Annotated
@@ -13,10 +15,12 @@ from sqlalchemy.orm import Session
 from fastapi.responses import JSONResponse
 from api.errors.exceptions import AuthenticationError
 from auth.auth import UserInDB, User, get_current_user, auth_client, get_current_active_user, refresh_token_scheme
-from database.database import get_db, get_user_db, get_user_by_email, get_user_db_full, create_user_db
+from database.database import get_db, get_user_db, get_user_by_email, get_user_db_full, create_user_db, user_logout
 from hash.hash_pass import get_hashed_password, controle_hash_password
 from auth.roles import admin_require_roles, viewer_require_roles
 from api.config.config import Config
+from api.response.response import _RestApi
+
 
 BASE_DIR = pathlib.Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / '.env')
@@ -103,19 +107,20 @@ async def login(
 
     redis_client.delete(redis_key)
 
-    access_token = auth_client._jwt_token(
-        db,
-        user_id=user_dict["id"],
-        role=user_dict["role"],
-        token_type="access"
-    )
-
     refresh_token = auth_client._jwt_token(
         db,
         user_id=user_dict["id"],
         role=user_dict["role"],
         token_type="refresh"
     )
+    access_token = auth_client._jwt_token(
+        db,
+        user_id=user_dict["id"],
+        role=user_dict["role"],
+        token_type="access",
+        sid = refresh_token["payload"]["jti"]
+    )
+
 
     return {
         "access_token": access_token["token"],
@@ -159,7 +164,8 @@ async def refresh_access_token(
         db,
         user_id=user["id"],
         role=user["role"],
-        token_type="access"
+        token_type="access",
+        sid=payload_jti
     )
 
     return {
@@ -241,4 +247,24 @@ async def read_users_me(
         user: dict = Depends(viewer_require_roles())
 ):
     return current_user
+
+@auth.post('/logout')
+async def logout(
+        refresh_token: Annotated[str | None, Depends(refresh_token_scheme)],
+        db: Session = Depends(get_db),
+):
+    if not refresh_token:
+        raise AuthenticationError("Refresh token bulunamadı.")
+
+    payload = auth_client._decode_refresh_token(refresh_token)
+
+    try:
+        user_id = int(payload["sub"])
+        refresh_jti = UUID(payload["jti"])
+    except (ValueError, TypeError, KeyError):
+        raise AuthenticationError("Geçersiz kullanıcı.")
+
+    user_logout(db, user_id, refresh_jti)
+
+    return _RestApi.logout(code=200, message="Başarıyla çıkış yapıldı.")
 

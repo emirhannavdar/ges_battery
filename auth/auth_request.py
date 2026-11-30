@@ -49,7 +49,7 @@ async def login(
 
     attempts = redis_client.get(redis_key)
 
-    if attempts and attempts >= MAX_ATTEMPTS:
+    if attempts and int(attempts) >= MAX_ATTEMPTS:
         kalan_sure = redis_client.ttl(redis_key)
         logger.warning(f"Bloklu giriş denemesi: {form_data.username} ({client_ip}) - Kalan: {kalan_sure}sn")
         return JSONResponse(

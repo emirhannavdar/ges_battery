@@ -1,6 +1,6 @@
 from sqlalchemy import text
-from datetime import datetime
-
+from datetime import datetime, date
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 
@@ -56,5 +56,34 @@ def save_epias_pt_data(
         raise
     return len(epias_data["items"])
 
+tz = ZoneInfo("Europe/Istanbul")
 
+def get_ptf_values(
+        db: Session,
+        start_date: datetime,
+        end_date: datetime,
+        limit: int,
+        cursor: datetime | None = None
+):
+    cursor_filter = "AND measurement_time < :cursor" if cursor is not None else ""
 
+    params = {
+        "start_date": start_date,
+        "end_date": end_date,
+        "fetch_limit": limit + 1,
+    }
+    if cursor is not None:
+        params["cursor"] = cursor
+
+    result = db.execute(
+        text(f"""
+                SELECT p.id, p.measurement_time, p.hour, p.price, p.price_usd FROM ptf_data p
+                WHERE measurement_time BETWEEN :start_date AND :end_date
+                {cursor_filter}
+                ORDER BY measurement_time DESC
+                LIMIT :fetch_limit;
+            """),
+        params,
+    )
+
+    return [dict(row) for row in result.mappings().all()]

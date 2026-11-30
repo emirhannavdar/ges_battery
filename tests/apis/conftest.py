@@ -43,3 +43,31 @@ def authenticated_client():
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous_overrides)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+import pytest
+from database.database import SessionLocal # Dosya yolunu kendi projene göre düzenle
+
+@pytest.fixture
+def db():
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()

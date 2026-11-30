@@ -1,4 +1,6 @@
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
 from api.api import app
 from unittest.mock import MagicMock, patch
 from api.services.epias import get_epias_client
@@ -130,8 +132,12 @@ def test_epias_token_success(authenticated_client):
     finally:
         app.dependency_overrides.pop(get_epias_client, None)
 
-
-
+from database.epias_ptf_db import get_ptf_values
+def test_oylesine(db: Session):
+    result = get_ptf_values(db, "2026-11-20T00:00:00+03:00", "2026-11-30T00:00:00+03:00")
+    print("**************************************************")
+    print(result)
+    print("**************************************************")
 
 
 

@@ -1,7 +1,6 @@
 import logging
 import pathlib
 import jwt
-from requests import session
 
 from api.config.config import _ACTIVE_KEY_ID, _XSECRET_KEYS
 from uuid import uuid4, UUID

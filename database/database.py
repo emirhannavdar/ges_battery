@@ -1,8 +1,6 @@
 import os
-from unittest import result
-from uuid import UUID
 
-import cur
+from uuid import UUID
 from dotenv import load_dotenv
 from sqlalchemy import text, create_engine
 from sqlalchemy.orm import sessionmaker, Session

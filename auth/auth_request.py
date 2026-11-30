@@ -1,10 +1,9 @@
 import logging
 import pathlib
 import string
-from uuid import UUID
-
 import redis
 
+from uuid import UUID
 from typing import Annotated
 from fastapi import Depends, APIRouter, HTTPException, Response, Request
 from fastapi.security import OAuth2PasswordRequestForm

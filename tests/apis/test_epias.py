@@ -131,14 +131,3 @@ def test_epias_token_success(authenticated_client):
         fake_epias.post_TGT_token.assert_called_once_with("testuser", "123456")
     finally:
         app.dependency_overrides.pop(get_epias_client, None)
-
-from database.epias_ptf_db import get_ptf_values
-def test_oylesine(db: Session):
-    result = get_ptf_values(db, "2026-11-20T00:00:00+03:00", "2026-11-30T00:00:00+03:00")
-    print("**************************************************")
-    print(result)
-    print("**************************************************")
-
-
-
-

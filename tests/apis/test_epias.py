@@ -9,20 +9,20 @@ client = TestClient(app)
 
 
 def test_epias_without_token():
-    response = client.post("/api/v1/epias/token")
+    response = client.post("/epias/token")
     assert response.status_code == 401
 
 def test_epias_ptf_without_token():
-    response = client.post("/api/v1/epias/PTF")
+    response = client.post("/epias/PTF")
     assert response.status_code == 401
 
 def test_epias_kptf_without_token():
-    response = client.post("/api/v1/epias/KPTF")
+    response = client.post("/epias/KPTF")
     assert response.status_code == 401
 
 def test_epias_kptf_missing_date(authenticated_client):
     response = authenticated_client.post(
-        "/api/v1/epias/KPTF"
+        "/epias/KPTF"
     )
     assert response.status_code == 422
 
@@ -52,7 +52,7 @@ def test_epias_ptf_success(authenticated_client):
     try:
         with patch("api.endpoints.epias_request.save_epias_pt_data",return_value=1):
             response = authenticated_client.post(
-                "api/v1/epias/PTF",
+                "/epias/PTF",
                 params = {
                     "startDate": "2026-11-11T00:00:00+03:00",
                     "endDate": "2026-11-12T00:00:00+03:00"
@@ -88,7 +88,7 @@ def test_epias_kptf_success(authenticated_client):
 
     try:
         response = authenticated_client.post(
-            "/api/v1/epias/KPTF",
+            "/epias/KPTF",
             params={
                 "startDate": "2026-11-11T00:00:00+03:00"
             }
@@ -114,7 +114,7 @@ def test_epias_token_success(authenticated_client):
 
     try:
         response = authenticated_client.post(
-            "/api/v1/epias/token",
+            "/epias/token",
             json = {
                 "username": "testuser",
                 "password": "123456"

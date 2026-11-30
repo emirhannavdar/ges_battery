@@ -8,16 +8,16 @@ client = TestClient(app)
 
 
 def test_weather_without_token():
-    response = client.get("/api/v1/visual_crossing")
+    response = client.get("/visual_crossing")
     assert response.status_code == 401
 
 def test_weather_without_token_full():
-    response = client.get("/api/v1/visual_crossing/weather/full")
+    response = client.get("/visual_crossing/weather/full")
     assert response.status_code == 401
 
 def test_weather_missing_parameter(authenticated_client):
     response = authenticated_client.get(
-        "/api/v1/visual_crossing",
+        "/visual_crossing",
         params = {
             "enlem": "",
             "boylam": ""
@@ -34,7 +34,7 @@ def test_weather_missing_parameter(authenticated_client):
 
 def test_weather_missing_parameter_full(authenticated_client):
     response = authenticated_client.get(
-        "api/v1/visual_crossing/weather/full",
+        "/visual_crossing/weather/full",
         params = {
             "enlem": "",
             "boylam": ""
@@ -79,7 +79,7 @@ def test_weather_success_full(authenticated_client):
 
     try:
         response = authenticated_client.get(
-            "api/v1/visual_crossing/weather/full",
+            "/visual_crossing/weather/full",
             params = {
                 "enlem": "39.97",
                 "boylam": "32.68"
@@ -138,7 +138,7 @@ def test_weather_success(authenticated_client):
     try:
         with patch("api.endpoints.visual_crossing_request.save_weather_data") as mock_save:
             response = authenticated_client.get(
-                "/api/v1/visual_crossing",
+                "/visual_crossing",
                 params={
                     "enlem": "39.97",
                     "boylam": "32.68"

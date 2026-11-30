@@ -4,6 +4,10 @@ GES Battery combines photovoltaic plant simulation, weather data and electricity
 
 The project is an active prototype. Simulation results are calculated from model inputs and weather data. The application currently models PV production, inverter control and transformer losses. Battery dispatch and revenue optimization are planned.
 
+## Upgrading to v2.0.0
+
+Replace `/api/v1/epias` with `/epias` and `/api/v1/visual_crossing` with `/visual_crossing`. Sign in again to obtain an access token with the required session identifier (`sid`).
+
 ## Features
 
 - **PV simulation:** Inverter output, temperature effects, active and reactive power limits, transformer losses and curtailment.
@@ -44,6 +48,8 @@ Create a PostgreSQL database and add a `.env` file at the repository root. Repla
 ```dotenv
 _DATABASE_URL=postgresql+psycopg://USER:PASSWORD@127.0.0.1:5432/DATABASE
 _REDIS_URL=redis://localhost:6379/0
+_MAX_ATTEMPTS=5
+_BLOCK_DURATION=300
 
 _VISUAL_CROSSING_API_KEY=YOUR_KEY
 _VISUAL_CROSSING_BASE_URI=YOUR_VISUAL_CROSSING_BASE_URL
@@ -60,7 +66,7 @@ _XSECRET_KEY_1=YOUR_PREVIOUS_JWT_SIGNING_SECRET
 _XSECRET_KEY_2=YOUR_ACTIVE_JWT_SIGNING_SECRET
 ```
 
-Start Redis before using the login endpoint. The login rate limiter currently connects to `localhost:6379`. EPİAŞ and Celery use `_REDIS_URL`. Keep `.env`, credentials and signing keys out of Git.
+Start Redis before using the login endpoint. The login rate limiter and readiness check connect to `localhost:6379`. `_MAX_ATTEMPTS` sets the login failure threshold and `_BLOCK_DURATION` is measured in seconds. EPİAŞ and Celery use `_REDIS_URL`. Keep `.env`, credentials and signing keys out of Git.
 
 ### 3. Apply database migrations
 
@@ -107,11 +113,15 @@ Open [http://localhost:3000](http://localhost:3000). The example `BACKEND_URL` p
 | --- | --- | --- |
 | `POST` | `/auth/token` | Sign in and receive access and refresh tokens |
 | `POST` | `/auth/refresh-access-token` | Renew the access token using `X-Refresh-Token` |
+| `POST` | `/auth/logout` | Revoke the current session using `X-Refresh-Token` |
+| `GET` | `/health/ready` | Check PostgreSQL and Redis readiness |
 | `GET` | `/auth/users/me` | Read the current user's profile |
 | `POST` | `/auth/sign` | Create a user as an admin |
-| `POST` | `/api/v1/epias/PTF` | Retrieve and persist PTF prices |
-| `POST` | `/api/v1/epias/KPTF` | Retrieve KPTF data |
-| `GET` | `/api/v1/visual_crossing` | Retrieve and store weather data |
+| `POST` | `/epias/PTF` | Retrieve and persist PTF prices |
+| `GET` | `/epias/PTF/{startDate}/{endDate}` | Read stored PTF prices with cursor pagination |
+| `GET` | `/epias/PTF/Summary/{date}` | Read the stored daily PTF summary |
+| `POST` | `/epias/KPTF` | Retrieve KPTF data |
+| `GET` | `/visual_crossing` | Retrieve and store weather data |
 | `POST` | `/inverter/sessions` | Create a stateful simulation session |
 | `POST` | `/inverter/sessions/{simulation_id}/start` | Start a simulation session |
 | `POST` | `/inverter/sessions/{simulation_id}/step` | Advance a session using stored weather |
@@ -119,6 +129,18 @@ Open [http://localhost:3000](http://localhost:3000). The example `BACKEND_URL` p
 | `GET` | `/inverter/simulations` | List saved daily scenarios |
 | `GET` | `/inverter/simulations/{simulation_id}` | Read a saved run and its hourly results |
 | `GET` | `/inverter/simulations/compare` | Compare two saved runs |
+
+### PTF history and daily summary
+
+For history, pass ISO 8601 timestamps with timezone offsets in the path. Results are ordered newest first. The optional `limit` defaults to 24 and accepts 1–168. Send `data.next_cursor` as the next request's `cursor` with the same date range. A null cursor marks the last page.
+
+For a daily summary, use `/epias/PTF/Summary/2026-11-23`. The response includes `count`, `min_price`, `min_time`, `max_price`, `max_time` and `average_price`. The average uses available records. An empty day returns a count of zero and null price and time fields.
+
+### Readiness
+
+`GET /health/ready` returns `200` when PostgreSQL and Redis both respond and `503` when either is unavailable. The Redis probe uses two-second connect and socket timeouts with retries disabled.
+
+### Simulation
 
 Stateful sessions use UUIDs. Saved daily runs use integer IDs. Daily simulation requires a complete set of hourly weather records for the selected date.
 
@@ -140,7 +162,9 @@ Access tokens expire after 15 minutes. Refresh tokens expire after 7 days and ar
 
 The dashboard keeps the access token in memory and the refresh token in an HTTP-only cookie. After a reload or an expired access token, the browser calls `/api/session/refresh` on Next.js. The server reads the cookie and forwards the refresh token to FastAPI.
 
-Logout clears the browser session. Server-side refresh token revocation on logout and rotation on each refresh are planned.
+`POST /auth/logout` accepts the refresh token in `X-Refresh-Token` and revokes the matching session. Access tokens carry a `sid` tied to that session. After revocation, protected requests and refresh attempts using the revoked session receive `401`. A new login replaces the user's current session.
+
+Dashboard logout currently clears the browser session. Connecting it to the FastAPI logout endpoint and adding refresh token rotation remain planned.
 
 ## Background jobs
 

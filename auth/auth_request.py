@@ -9,11 +9,12 @@ from fastapi import Depends, APIRouter, HTTPException, Response, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from dotenv import load_dotenv
 from pydantic import BaseModel
+from sqlalchemy import Null
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi.responses import JSONResponse
 from api.errors.exceptions import AuthenticationError
-from auth.auth import UserInDB, User, get_current_user, auth_client, get_current_active_user, refresh_token_scheme
+from auth.auth import UserInDB, User, get_current_user, auth_client, get_current_active_user, refresh_token_scheme, UserRole
 from database.database import get_db, get_user_db, get_user_by_email, get_user_db_full, create_user_db, user_logout
 from hash.hash_pass import get_hashed_password, controle_hash_password
 from auth.roles import admin_require_roles, viewer_require_roles
@@ -37,7 +38,7 @@ class SignUpForm(BaseModel):
     full_name: str
     email: str
     password: str
-    role: str
+    role: UserRole
 
 @auth.post("/token")
 async def login(
@@ -73,6 +74,9 @@ async def login(
             status_code=401,
             content={"error_description": "Kullanıcı bulunamadı."}
         )
+
+    if user_dict["role"] == None:
+        raise AuthenticationError("Role belirtilmemiş yetkili ile iletişime geçiniz.")
 
     user = UserInDB(**user_dict)
 

@@ -5,7 +5,7 @@ import jwt
 from api.config.config import _ACTIVE_KEY_ID, _XSECRET_KEYS
 from uuid import uuid4, UUID
 from datetime import timedelta, datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer,APIKeyHeader
@@ -30,10 +30,11 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token")
 
 logger = logging.getLogger(__name__)
 
+UserRole = Literal["admin", "operator", "viewer"]
 
 class User(BaseModel):
     id: int
-    role: str
+    role: UserRole
     username: str
     email: str | None = None
     full_name: str | None = None

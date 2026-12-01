@@ -18,34 +18,16 @@ def test_weather_without_token_full():
 def test_weather_missing_parameter(authenticated_client):
     response = authenticated_client.get(
         "/visual_crossing",
-        params = {
-            "enlem": "",
-            "boylam": ""
-        }
-    )
-    assert response.status_code == 422
 
-    errors = response.json()["detail"]
-
-    assert any(
-        error["loc"] == ["query", "enlem"]
-        for error in errors
     )
+    assert response.status_code == 200
 
 def test_weather_missing_parameter_full(authenticated_client):
     response = authenticated_client.get(
         "/visual_crossing/weather/full",
-        params = {
-            "enlem": "",
-            "boylam": ""
-        }
     )
-    assert response.status_code == 422
-    errors = response.json()["detail"]
-    assert any(
-        error["loc"] == ["query", "enlem"]
-        for error in errors
-    )
+    assert response.status_code == 200
+
 
 def test_weather_success_full(authenticated_client):
     fake_user = MagicMock()

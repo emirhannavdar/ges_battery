@@ -24,7 +24,8 @@ def authenticated_client():
             email="testuser@example.com",
             full_name="Test User",
             access_token=None,
-            disabled=False
+            disabled=False,
+            location_id=1
         )
 
     previous_overrides = app.dependency_overrides.copy()

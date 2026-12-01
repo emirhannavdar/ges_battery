@@ -74,7 +74,9 @@ def test_auth_sign(authenticated_client):
                     "role": "viewer",
                     "full_name": "test user",
                     "email": "test_user@emirhannavdar.com",
-                    "password": "123w4a561s2s3456asd145."
+                    "password": "123w4a561s2s3456asd145.",
+                    "il": "Ankara",
+                    "ilce": "Çankaya"
                 }
             )
             assert response.status_code == 201

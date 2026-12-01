@@ -11,7 +11,7 @@ def konum_adayları_getir(il: str, ilce: str) -> list[dict]:
             "addressdetails": 1,
             "limit": 5,
         },
-        headers={"User-Agent": "GesTahminUygulamasi/1.0 (iletisim@epostaniz.com)"},
+        headers={"User-Agent": "GesTahminUygulamasi/1.0 (emirhannavdar0@gmail.com)"},
         timeout=5,
     )
     response.raise_for_status()

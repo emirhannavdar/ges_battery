@@ -1,7 +1,7 @@
 from fastapi.params import Depends
 from fastapi import Depends
 from sqlalchemy.orm import Session
-from database.database import get_user_role, get_db
+from database.database import get_db
 from auth.auth import User, get_current_active_user
 from api.errors.exceptions import ForbiddenError
 

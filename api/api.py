@@ -6,7 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 from api.endpoints.epias_request import epias
 from api.endpoints.visual_crossing_request import visual_crossing
-from auth.auth_request import auth, redis_client
+from auth.auth_request import auth
 from api.errors.exceptions import AppError
 from api.errors.handlers import app_error_handler
 from api.config.logging_config import setup_logging

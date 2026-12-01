@@ -2,7 +2,7 @@ import os
 
 from uuid import UUID
 from dotenv import load_dotenv
-from sqlalchemy import text, create_engine, true
+from sqlalchemy import text, create_engine
 from sqlalchemy.orm import sessionmaker, Session
 
 load_dotenv()

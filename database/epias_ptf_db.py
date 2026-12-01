@@ -1,5 +1,3 @@
-from unittest import result
-
 from sqlalchemy import text
 from datetime import datetime, date
 from zoneinfo import ZoneInfo

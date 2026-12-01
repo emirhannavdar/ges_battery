@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 from api.api import app
-from unittest.mock import MagicMock,patch
+from unittest.mock import MagicMock, patch
 from api.services.visual_crossing import get_weather_client
 
 
@@ -14,20 +14,6 @@ def test_weather_without_token():
 def test_weather_without_token_full():
     response = client.get("/visual_crossing/weather/full")
     assert response.status_code == 401
-
-def test_weather_missing_parameter(authenticated_client):
-    response = authenticated_client.get(
-        "/visual_crossing",
-
-    )
-    assert response.status_code == 200
-
-def test_weather_missing_parameter_full(authenticated_client):
-    response = authenticated_client.get(
-        "/visual_crossing/weather/full",
-    )
-    assert response.status_code == 200
-
 
 def test_weather_success_full(authenticated_client):
     fake_user = MagicMock()
@@ -60,14 +46,15 @@ def test_weather_success_full(authenticated_client):
     app.dependency_overrides[get_weather_client] = lambda: fake_user
 
     try:
-        response = authenticated_client.get(
-            "/visual_crossing/weather/full",
-            params = {
-                "enlem": "39.97",
-                "boylam": "32.68"
-            }
-        )
+        with patch(
+            "api.endpoints.visual_crossing_request.get_lat_and_long",
+            return_value={"enlem": 39.97, "boylam": 32.68},
+        ) as mock_location:
+            response = authenticated_client.get("/visual_crossing/weather/full")
+
         assert response.status_code == 200
+        assert mock_location.call_args.kwargs["location_id"] == 1
+        fake_user.get_havadurumu_full.assert_called_once_with(39.97, 32.68)
 
         body = response.json()
 
@@ -118,18 +105,20 @@ def test_weather_success(authenticated_client):
     app.dependency_overrides[get_weather_client] = lambda: fake_user
 
     try:
-        with patch("api.endpoints.visual_crossing_request.save_weather_data") as mock_save:
-            response = authenticated_client.get(
-                "/visual_crossing",
-                params={
-                    "enlem": "39.97",
-                    "boylam": "32.68"
-                }
-            )
-
-            mock_save.assert_called_once()
+        with (
+            patch(
+                "api.endpoints.visual_crossing_request.get_lat_and_long",
+                return_value={"enlem": 39.97, "boylam": 32.68},
+            ) as mock_location,
+            patch("api.endpoints.visual_crossing_request.save_weather_data") as mock_save,
+        ):
+            response = authenticated_client.get("/visual_crossing")
 
         assert response.status_code == 200
+        assert mock_location.call_args.kwargs["location_id"] == 1
+        fake_user.get_havadurumu.assert_called_once_with(39.97, 32.68)
+        mock_save.assert_called_once()
+        assert mock_save.call_args.kwargs["location_id"] == 1
 
         body = response.json()
 
@@ -142,23 +131,3 @@ def test_weather_success(authenticated_client):
 
     finally:
         app.dependency_overrides.pop(get_weather_client, None)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

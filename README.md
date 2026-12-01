@@ -1,8 +1,8 @@
 # GES Battery
 
-GES Battery combines photovoltaic plant simulation, weather data and electricity market prices. A FastAPI backend and a Next.js dashboard let operators run daily scenarios, review hourly results and compare grid energy across saved runs.
+GES Battery combines photovoltaic plant simulation, weather data, and electricity market prices. A FastAPI backend and a Next.js dashboard let operators run daily scenarios, review hourly results, and compare grid energy across saved runs.
 
-The project is an active prototype. Simulation results are calculated from model inputs and weather data. The application currently models PV production, inverter control and transformer losses. Battery dispatch and revenue optimization are planned.
+The application models PV production, inverter control, transformer losses, and curtailment. Simulation results are calculated from configuration and weather records. Battery dispatch and estimated sales revenue are planned.
 
 ## Upgrading to v2.0.0
 
@@ -10,12 +10,13 @@ Replace `/api/v1/epias` with `/epias` and `/api/v1/visual_crossing` with `/visua
 
 ## Features
 
-- **PV simulation:** Inverter output, temperature effects, active and reactive power limits, transformer losses and curtailment.
-- **Stateful sessions:** User-owned sessions with start, step, reset and inverter fault operations. Session state is stored in PostgreSQL.
-- **Daily scenarios:** Run a 24-hour simulation, save hourly results and compare scenarios in the dashboard.
-- **External data:** Retrieve EPİAŞ PTF and KPTF prices and Visual Crossing weather data. PTF and weather records can be stored in PostgreSQL.
-- **Authentication:** JWT access and refresh tokens, Argon2 password hashing, Redis-backed login rate limiting and role-based authorization.
-- **Database migrations:** Alembic initializes the PostgreSQL schema for users, weather, prices and simulation records.
+- **PV simulation:** Calculate inverter output, temperature effects, active and reactive power limits, transformer losses, and curtailment.
+- **Stateful sessions:** Start, step, and reset user-owned simulation sessions. Inject and clear inverter faults. Session state is stored in PostgreSQL.
+- **Daily scenarios:** Run a 24-hour simulation, save hourly results, and compare scenarios in the dashboard.
+- **Location-based weather:** Resolve a user's province and district to coordinates. Store and retrieve hourly weather by location.
+- **Electricity market data:** Retrieve EPİAŞ PTF and KPTF data. Store PTF records and query price history or daily summaries.
+- **Authentication:** JWT access and refresh tokens, Argon2 password hashing, Redis-backed login rate limiting, and role-based authorization.
+- **Readiness probe:** Check PostgreSQL and Redis through `GET /health/ready`.
 
 ## Technology stack
 
@@ -27,13 +28,13 @@ Replace `/api/v1/epias` with `/epias` and `/api/v1/visual_crossing` with `/visua
 | Frontend | Next.js, React, TypeScript, ECharts, Zod |
 | Tooling | uv, pytest, GitHub Actions, npm |
 
-The browser calls the Next.js server, which forwards API requests to FastAPI. FastAPI runs simulations and reads and writes PostgreSQL data. Redis supports login rate limiting, EPİAŞ token caching and the Celery broker.
+The Next.js server forwards dashboard requests to FastAPI. FastAPI reads and writes PostgreSQL data and runs the simulation. Redis supports login rate limiting, EPİAŞ token caching, and the Celery broker.
 
 ## Local development
 
 ### 1. Install dependencies
 
-Install Python 3.12+, [uv](https://docs.astral.sh/uv/), PostgreSQL, Redis and a Node.js version supported by the frontend.
+Install Python 3.12+, [uv](https://docs.astral.sh/uv/), PostgreSQL, Redis, and a Node.js version supported by the frontend.
 
 ```powershell
 git clone https://github.com/emirhannavdar/ges_battery.git
@@ -43,7 +44,7 @@ uv sync --frozen
 
 ### 2. Configure the backend
 
-Create a PostgreSQL database and add a `.env` file at the repository root. Replace the placeholders with your own settings. If your PostgreSQL instance listens on `5433`, use that port in `_DATABASE_URL`.
+Create a PostgreSQL database and add a `.env` file at the repository root. Replace the placeholders with your own settings. If PostgreSQL listens on `5433`, use that port in `_DATABASE_URL`.
 
 ```dotenv
 _DATABASE_URL=postgresql+psycopg://USER:PASSWORD@127.0.0.1:5432/DATABASE
@@ -66,7 +67,7 @@ _XSECRET_KEY_1=YOUR_PREVIOUS_JWT_SIGNING_SECRET
 _XSECRET_KEY_2=YOUR_ACTIVE_JWT_SIGNING_SECRET
 ```
 
-Start Redis before using the login endpoint. The login rate limiter and readiness check connect to `localhost:6379`. `_MAX_ATTEMPTS` sets the login failure threshold and `_BLOCK_DURATION` is measured in seconds. EPİAŞ and Celery use `_REDIS_URL`. Keep `.env`, credentials and signing keys out of Git.
+Start Redis before using the login endpoint. The login rate limiter and readiness probe connect to `localhost:6379`. `_MAX_ATTEMPTS` sets the login failure threshold. `_BLOCK_DURATION` is measured in seconds. EPİAŞ and Celery use `_REDIS_URL`. Keep `.env`, credentials, and signing keys out of Git.
 
 ### 3. Apply database migrations
 
@@ -76,15 +77,43 @@ For a newly created, empty database, run this from the repository root:
 uv run alembic upgrade head
 ```
 
-For a database created manually before Alembic was introduced, back it up and compare the existing schema with the initial migration before recording a baseline. The initial migration creates the application tables.
+If the database was created manually before Alembic was introduced, back it up and compare its schema with the initial migration before recording an Alembic baseline.
 
-On a fresh database, provision the first admin through a trusted local terminal. The following PowerShell example prompts for the password without echoing it and uses the application's own password hashing and user creation functions:
+#### Set up user locations
 
-```powershell
-uv run python -c "from getpass import getpass; from database.database import SessionLocal, create_user_db; from hash.hash_pass import get_hashed_password; username=input('Username: '); full_name=input('Full name: '); email=input('Email: '); password=getpass('Password: '); assert password, 'Password is required'; db=SessionLocal(); create_user_db(db, username=username, full_name=full_name, email=email, hashed_password=get_hashed_password(password), role='admin'); db.close()"
+The current Alembic migrations do not create the location schema. On a new database, run the following SQL after `alembic upgrade head`. Run it only if `public.location` and `users.location_id` have not already been created.
+
+```sql
+CREATE TABLE public.location (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    il VARCHAR(81) NOT NULL,
+    ilce VARCHAR(100) NOT NULL,
+    enlem DOUBLE PRECISION NOT NULL,
+    boylam DOUBLE PRECISION NOT NULL,
+    CONSTRAINT location_il_ilce_unique UNIQUE (il, ilce),
+    CONSTRAINT location_enlem_check CHECK (enlem BETWEEN -90 AND 90),
+    CONSTRAINT location_boylam_check CHECK (boylam BETWEEN -180 AND 180)
+);
+
+ALTER TABLE public.users
+ADD COLUMN location_id INTEGER,
+ADD CONSTRAINT users_location_id_fkey
+    FOREIGN KEY (location_id) REFERENCES public.location(id);
 ```
 
-After signing in as admin, use `POST /auth/sign` to create additional accounts.
+The initial database schema already has `weather_data.location_id`. Verify the source coordinates of legacy weather records before linking them to a row in `public.location`.
+
+#### Create the first administrator
+
+Run this command in a trusted local PowerShell terminal. It prompts for the password without echoing it and uses the application's password hashing function.
+
+```powershell
+uv run python -c "from getpass import getpass; from database.database import SessionLocal, create_user_db; from hash.hash_pass import get_hashed_password; username=input('Username: '); full_name=input('Full name: '); email=input('Email: '); password=getpass('Password: '); assert password, 'Password is required'; db=SessionLocal(); create_user_db(db, username=username, full_name=full_name, email=email, hashed_password=get_hashed_password(password), role='admin', location_id=None); db.close()"
+```
+
+The first administrator can sign in with `location_id=None`. Assign a valid location before using weather endpoints or running simulations with that account.
+
+After signing in as an administrator, use `POST /auth/sign` to create additional accounts. Include the province as `il` and the district as `ilce`. The endpoint reuses a matching location when one exists. Otherwise, it queries Nominatim for coordinates and saves a new location.
 
 ### 4. Start FastAPI
 
@@ -92,7 +121,7 @@ After signing in as admin, use `POST /auth/sign` to create additional accounts.
 uv run uvicorn api.api:app --reload --host 127.0.0.1 --port 8071
 ```
 
-Swagger UI is available at [http://127.0.0.1:8071/docs](http://127.0.0.1:8071/docs).
+Open [Swagger UI](http://127.0.0.1:8071/docs).
 
 ### 5. Start the dashboard
 
@@ -105,44 +134,47 @@ Copy-Item .env.example .env.local
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The example `BACKEND_URL` points to `http://127.0.0.1:8071`. If you use a different port, update `frontend/.env.local` to match.
+Open [the dashboard](http://localhost:3000). The example `BACKEND_URL` points to `http://127.0.0.1:8071`. If you use a different port, update `frontend/.env.local` to match.
 
 ## API overview
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
+| `GET` | `/health/ready` | Check PostgreSQL and Redis readiness |
 | `POST` | `/auth/token` | Sign in and receive access and refresh tokens |
 | `POST` | `/auth/refresh-access-token` | Renew the access token using `X-Refresh-Token` |
 | `POST` | `/auth/logout` | Revoke the current session using `X-Refresh-Token` |
-| `GET` | `/health/ready` | Check PostgreSQL and Redis readiness |
-| `GET` | `/auth/users/me` | Read the current user's profile |
-| `POST` | `/auth/sign` | Create a user as an admin |
-| `POST` | `/epias/PTF` | Retrieve and persist PTF prices |
+| `GET` | `/auth/users/me` | Read the signed-in user's profile |
+| `POST` | `/auth/sign` | Create a user as an administrator using `il` and `ilce` |
+| `POST` | `/epias/PTF` | Retrieve and store PTF prices |
 | `GET` | `/epias/PTF/{startDate}/{endDate}` | Read stored PTF prices with cursor pagination |
-| `GET` | `/epias/PTF/Summary/{date}` | Read the stored daily PTF summary |
+| `GET` | `/epias/PTF/Summary/{date}` | Read a daily PTF summary |
 | `POST` | `/epias/KPTF` | Retrieve KPTF data |
-| `GET` | `/visual_crossing` | Retrieve and store weather data |
+| `GET` | `/visual_crossing` | Retrieve and store weather for the signed-in user's location. Requires operator or admin |
+| `GET` | `/visual_crossing/weather/full` | Retrieve detailed weather for the signed-in user's location. Requires admin |
 | `POST` | `/inverter/sessions` | Create a stateful simulation session |
 | `POST` | `/inverter/sessions/{simulation_id}/start` | Start a simulation session |
-| `POST` | `/inverter/sessions/{simulation_id}/step` | Advance a session using stored weather |
-| `POST` | `/inverter/daily` | Run and save a daily scenario |
+| `POST` | `/inverter/sessions/{simulation_id}/step` | Advance a session using the signed-in user's stored weather |
+| `POST` | `/inverter/daily` | Run and save a daily scenario using the signed-in user's stored weather |
 | `GET` | `/inverter/simulations` | List saved daily scenarios |
 | `GET` | `/inverter/simulations/{simulation_id}` | Read a saved run and its hourly results |
 | `GET` | `/inverter/simulations/compare` | Compare two saved runs |
 
 ### PTF history and daily summary
 
-For history, pass ISO 8601 timestamps with timezone offsets in the path. Results are ordered newest first. The optional `limit` defaults to 24 and accepts 1–168. Send `data.next_cursor` as the next request's `cursor` with the same date range. A null cursor marks the last page.
+For history, pass ISO 8601 timestamps with timezone offsets in the path. The results are ordered newest first. The optional `limit` defaults to 24 and accepts values from 1 to 168. Pass `data.next_cursor` as the next request's `cursor` with the same date range. A null cursor marks the last page.
 
-For a daily summary, use `/epias/PTF/Summary/2026-11-23`. The response includes `count`, `min_price`, `min_time`, `max_price`, `max_time` and `average_price`. The average uses available records. An empty day returns a count of zero and null price and time fields.
+For a daily summary, use `/epias/PTF/Summary/2026-11-23`. The response includes `count`, `min_price`, `min_time`, `max_price`, `max_time`, and `average_price`. The average is calculated from the available records. A day without records returns a count of zero and null price and time fields.
 
 ### Readiness
 
-`GET /health/ready` returns `200` when PostgreSQL and Redis both respond and `503` when either is unavailable. The Redis probe uses two-second connect and socket timeouts with retries disabled.
+`GET /health/ready` returns `200` when PostgreSQL and Redis both respond and `503` when either is unavailable. The Redis probe uses two-second connection and socket timeouts with retries disabled.
 
-### Simulation
+### Weather and simulation
 
-Stateful sessions use UUIDs. Saved daily runs use integer IDs. Daily simulation requires a complete set of hourly weather records for the selected date.
+Weather endpoints use the coordinates of the signed-in user's `location_id`. The regular weather endpoint stores the retrieved records under that ID.
+
+Stateful simulation sessions use UUIDs. Saved daily runs use integer IDs. Both step and daily simulations filter stored weather by the signed-in user's `location_id`. A daily simulation requires a complete set of hourly weather records for the selected location and date. Simulation requests return `409` if the user has no assigned location and `404` if no weather records match the requested location and time.
 
 Example body for `POST /inverter/daily`:
 
@@ -158,11 +190,11 @@ Example body for `POST /inverter/daily`:
 
 ## Authentication and sessions
 
-Access tokens expire after 15 minutes. Refresh tokens expire after 7 days and are checked against the current refresh `jti` stored for the user. A new login replaces that identifier. Users with refresh tokens issued before `jti` became mandatory should sign in again.
+Access tokens expire after 15 minutes. Refresh tokens expire after 7 days and are checked against the current refresh `jti` stored for the user. A new login replaces that identifier. Sign in again if your token predates the required session claims.
 
 The dashboard keeps the access token in memory and the refresh token in an HTTP-only cookie. After a reload or an expired access token, the browser calls `/api/session/refresh` on Next.js. The server reads the cookie and forwards the refresh token to FastAPI.
 
-`POST /auth/logout` accepts the refresh token in `X-Refresh-Token` and revokes the matching session. Access tokens carry a `sid` tied to that session. After revocation, protected requests and refresh attempts using the revoked session receive `401`. A new login replaces the user's current session.
+`POST /auth/logout` accepts the refresh token in `X-Refresh-Token` and revokes the matching session. Access tokens carry a `sid` tied to that session. After revocation, protected requests and refresh attempts using the revoked session receive `401`.
 
 Dashboard logout currently clears the browser session. Connecting it to the FastAPI logout endpoint and adding refresh token rotation remain planned.
 
@@ -180,6 +212,8 @@ uv run celery -A tasks.celery_app:celery_app beat --loglevel=info
 
 Beat schedules EPİAŞ collection daily at 14:10 Europe/Istanbul and weather collection every two weeks. The scheduled EPİAŞ task still needs its token manager wired into the client constructor.
 
+The scheduled weather task uses configured coordinates and writes records under `location_id = 1`. Verify that this ID corresponds to those coordinates before enabling scheduled collection.
+
 ## Tests
 
 Run the Python tests from the repository root:
@@ -196,14 +230,15 @@ npm run lint
 npm run build
 ```
 
-GitHub Actions runs the Python suite with test configuration. Applying migrations and running an end-to-end smoke test against PostgreSQL and Redis remain separate verification steps.
+GitHub Actions runs the Python suite with test configuration. Visual Crossing API tests mock the location lookup and weather client. Verify PostgreSQL migrations and the full login-to-simulation flow separately in a test environment.
 
 ## Roadmap
 
-- Isolate weather records and simulation inputs by site.
+- Add an Alembic migration for the location schema and reconcile legacy weather records.
+- Update scheduled weather collection to use configured location records.
 - Verify fresh database setup and the login-to-simulation flow in CI.
 - Expose transformer overload duration in daily scenario results.
-- Match hourly grid energy with EPİAŞ PTF for revenue estimates.
+- Match hourly grid energy with EPİAŞ PTF for estimated sales revenue.
 - Compare scenarios with and without a battery.
 
 ## Author

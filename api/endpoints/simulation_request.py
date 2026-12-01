@@ -230,6 +230,9 @@ def step_simulation_session(
                 409, "Önce simülasyonu başlatmalısınız."
             )
 
+        if user.location_id is None:
+            raise HTTPException(409, "Kullanıcıya konum atanmamış.")
+
         weather = db.execute(
             text("""
                 SELECT temperature, solar_radiation,
@@ -237,11 +240,13 @@ def step_simulation_session(
                 FROM weather_data
                 WHERE datetime_days = :day
                   AND datetime_hours = :hour
+                  AND location_id = :location_id
                 LIMIT 1
             """),
             {
                 "day": request.hangi_gun,
-                "hour": request.saat_kac
+                "hour": request.saat_kac,
+                "location_id": user.location_id,
             }
         ).mappings().first()
 
@@ -460,6 +465,9 @@ def daily_simulation(
     active_user: User = Depends(get_current_active_user),
     user_roles: dict = Depends(operator_require_roles())
 ):
+    if active_user.location_id is None:
+        raise HTTPException(409, "Kullanıcıya konum atanmamış.")
+
     # 1. Seçilen günün hava durumu verilerini al
     result_db = db.execute(
         text("""
@@ -472,9 +480,13 @@ def daily_simulation(
                 datetime_hours
             FROM weather_data
             WHERE datetime_days = :target_day
+              AND location_id = :location_id
             ORDER BY datetime_hours ASC
         """),
-        {"target_day": request.simulation_date.isoformat()}
+        {
+            "target_day": request.simulation_date.isoformat(),
+            "location_id": active_user.location_id,
+        }
     )
 
     weather_rows = result_db.mappings().all()

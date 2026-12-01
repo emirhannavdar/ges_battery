@@ -34,12 +34,8 @@ def authenticated_client():
     app.dependency_overrides[get_current_active_user] = fake_current_user
 
     try:
-        with patch(
-                "auth.roles.get_user_role",
-            return_value={"role": "admin"}
-        ):
-            with TestClient(app) as client:
-                yield client
+        with TestClient(app) as client:
+            yield client
 
     finally:
         app.dependency_overrides.clear()

@@ -2,7 +2,7 @@ import os
 
 from uuid import UUID
 from dotenv import load_dotenv
-from sqlalchemy import text, create_engine
+from sqlalchemy import text, create_engine, true
 from sqlalchemy.orm import sessionmaker, Session
 
 load_dotenv()
@@ -41,6 +41,54 @@ def get_user_db(db, username: str):
 
     return result.mappings().first()
 
+def get_location(db, county: str, district: str):
+    result = db.execute(
+        text("""
+            SELECT id FROM location
+            WHERE il = :county AND ilce = :district
+        """), {"county": county, "district": district}
+    ).fetchone()
+
+    if not result:
+        return None
+    return result[0]
+
+def get_lat_and_long(db, location_id: int):
+    result = db.execute(
+        text(
+            """
+                SELECT enlem, boylam
+                FROM location
+                WHERE id = :location_id
+            """
+        ), {"location_id": location_id}
+    )
+
+    return result.mappings().first()
+
+def add_location(db, enlem: float, boylam: float, il: str, ilce: str):
+    query = text(
+        """
+            INSERT INTO location (il, ilce, enlem, boylam)
+            VALUES (:il, :ilce, :enlem, :boylam)
+            RETURNING id
+        """
+    )
+
+    result = db.execute(
+        query,
+        {
+            "il": il,
+            "ilce": ilce,
+            "enlem": enlem,
+            "boylam": boylam,
+        }
+    )
+
+    new_id = result.scalar()
+    db.commit()
+    return new_id
+
 def get_user_by_email(db: Session, email: str):
     result = db.execute(
         text("""
@@ -53,11 +101,19 @@ def get_user_by_email(db: Session, email: str):
 
     return result.mappings().first()
 
-def create_user_db(db, username: str, full_name: str, email: str, hashed_password: str, role: str):
+def create_user_db(
+        db,
+        username: str,
+        full_name: str,
+        email: str,
+        hashed_password: str,
+        role: str,
+        location_id: int,
+):
     query = text(
         """
-            INSERT INTO users (username, full_name, email, hashed_password, disabled, role)
-            VALUES (:username, :full_name, :email, :hashed_password, :disabled, :role)
+            INSERT INTO users (username, full_name, email, hashed_password, disabled, role, location_id)
+            VALUES (:username, :full_name, :email, :hashed_password, :disabled, :role, :location_id)
         """
     )
 
@@ -69,13 +125,14 @@ def create_user_db(db, username: str, full_name: str, email: str, hashed_passwor
             "email": email,
             "hashed_password": hashed_password,
             "disabled": False,
-            "role": role
+            "role": role,
+            "location_id": location_id
         }
     )
 
     db.commit()
 
-    return {"username": username, "email": email, "status": "Kullanıcı başarıyla oluşturuldu"}
+    return {"username": username, "email": email, "location_id": location_id , "status": "Kullanıcı başarıyla oluşturuldu"}
 
 def get_user_role(db, username:str, email: str):
     result = db.execute(

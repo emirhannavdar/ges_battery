@@ -39,6 +39,7 @@ class User(BaseModel):
     email: str | None = None
     full_name: str | None = None
     disabled: bool | None = None
+    location_id: int | None = None
 
 class UserInDB(User):
     hashed_password: str | None = None
@@ -151,7 +152,7 @@ class UserAuth:
         try:
             result = db.execute(
                 text("""
-                    SELECT id, username, full_name, email, role, disabled, refresh_jti
+                    SELECT id, username, full_name, email, role, disabled, refresh_jti, location_id
                     FROM users
                     WHERE id = :id
                 """),

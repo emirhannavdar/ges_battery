@@ -14,13 +14,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi.responses import JSONResponse
 from api.errors.exceptions import AuthenticationError
+from auth.geocoding import konum_adayları_getir
 from auth.auth import UserInDB, User, get_current_user, auth_client, get_current_active_user, refresh_token_scheme, UserRole
-from database.database import get_db, get_user_db, get_user_by_email, get_user_db_full, create_user_db, user_logout
+from database.database import get_db, get_user_db, get_user_by_email, get_user_db_full, create_user_db, user_logout, get_location, add_location
 from hash.hash_pass import get_hashed_password, controle_hash_password
 from auth.roles import admin_require_roles, viewer_require_roles
 from api.config.config import Config
 from api.response.response import _RestApi
-
 
 BASE_DIR = pathlib.Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / '.env')
@@ -37,6 +37,8 @@ class SignUpForm(BaseModel):
     username: str
     full_name: str
     email: str
+    il: str
+    ilce: str
     password: str
     role: UserRole
 
@@ -211,13 +213,36 @@ def sign_up(
 
     hashed_pass = get_hashed_password(raw.password)
     try:
+        locationId = get_location(db=db, county=raw.il, district=raw.ilce)
+        if locationId is None:
+            geo = konum_adayları_getir(raw.il, raw.ilce)
+
+            if not geo:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Konum bulunamadı: {raw.il} / {raw.ilce}"
+                )
+
+            secilen_konum = next(
+                (item for item in geo if item.get("addresstype") in ("town", "district", "city")),
+                None
+            ) or geo[0]
+
+            address = secilen_konum.get("address", {})
+
+            lat = float(secilen_konum["lat"])
+            lon = float(secilen_konum["lon"])
+
+            locationId = add_location(db=db, enlem=lat, boylam=lon, il=raw.il, ilce=raw.ilce)
+
         create_user_db(
             db=db,
             username=raw.username,
             full_name=raw.full_name,
             email=raw.email,
             hashed_password=hashed_pass,
-            role=raw.role
+            role=raw.role,
+            location_id= locationId,
         )
 
     except IntegrityError:

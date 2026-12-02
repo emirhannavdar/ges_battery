@@ -3,12 +3,13 @@ import pathlib
 import string
 import redis
 
+from sqlalchemy import text
 from uuid import UUID
 from typing import Annotated
 from fastapi import Depends, APIRouter, HTTPException, Response, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from dotenv import load_dotenv
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi.responses import JSONResponse
@@ -32,6 +33,17 @@ BLOCK_DURATION = Config._BLOCK_DURATION
 
 logger = logging.getLogger(__name__)
 
+def tr_title(metin: str) -> str:
+    kelimeler = metin.strip().split()
+    sonuc = []
+    for kelime in kelimeler:
+        ilk_harf = "İ" if kelime[0] == "i" else ("I" if kelime[0] == "ı" else kelime[0].upper())
+        kalan = kelime[1:].replace("İ", "i").replace("I","ı").lower()
+        sonuc.append(ilk_harf + kalan)
+
+    return " ".join(sonuc)
+
+
 class SignUpForm(BaseModel):
     username: str
     full_name: str
@@ -40,6 +52,20 @@ class SignUpForm(BaseModel):
     ilce: str
     password: str
     role: UserRole
+
+    @field_validator("il", "ilce")
+    @classmethod
+    def bas_harf_buyult(cls, v:str) -> str:
+        return tr_title(v)
+
+class UpLocation(BaseModel):
+    il: str
+    ilce: str
+
+    @field_validator("il", "ilce")
+    @classmethod
+    def bas_harf_buyult(cls, v: str) -> str:
+        return tr_title(v)
 
 @auth.post("/token")
 async def login(
@@ -266,6 +292,54 @@ def sign_up(
         "email": raw.email
     }
 
+@auth.post('/update/location')
+def updateLocation(
+        raw: UpLocation,
+        current_user: Annotated[User, Depends(get_current_user)],
+        active_user: User = Depends(get_current_active_user),
+        db: Session = Depends(get_db),
+):
+    locationId = get_location(db=db, county=raw.il, district=raw.ilce)
+    print("******************************")
+    print(locationId)
+    print("******************************")
+    if locationId is None:
+        geo = konum_adayları_getir(raw.il, raw.ilce)
+
+        if not geo:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Konum bulunamadı: {raw.il} / {raw.ilce}"
+            )
+
+        secilen_konum = next(
+            (item for item in geo if item.get("addresstype") in ("town", "district", "city")),
+            None
+        ) or geo[0]
+
+        address = secilen_konum.get("address", {})
+
+        lat = float(secilen_konum["lat"])
+        lon = float(secilen_konum["lon"])
+
+        locationId = add_location(db=db, enlem=lat, boylam=lon, il=raw.il, ilce=raw.ilce)
+
+    db.execute(
+        text(
+            """
+                UPDATE users
+                SET location_id = :location_id
+                WHERE id = :id
+            """
+        ), {"location_id": locationId, "id": active_user.id}
+    )
+    db.commit()
+
+    return {
+        "success": True,
+        "new_location": raw.il,
+        "new_location_id": locationId
+    }
 
 @auth.get('/users/me')
 async def read_users_me(

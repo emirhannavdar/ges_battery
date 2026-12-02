@@ -39,10 +39,30 @@ async function handle(request:NextRequest, context:Context) {
 
   try {
     if(post && path === 'session/logout') {
-      const result = clearLegacyCookie(NextResponse.json({success:true},{headers:{'Cache-Control':'no-store'}}));
-      result.cookies.set(refreshSession,'',{...options,secure,maxAge:0});
-      return result;
+      const token = request.cookies.get(refreshSession)?.value;
+
+      if (token) {
+        const response = await backend('/auth/logout', {
+          method: 'POST',
+          headers: {'X-Refresh-Token': token},
+        });
+
+        if (!response.ok && response.status !== 401) {
+          return error(502, "Çıkış tamamlanamadı. Lütfen tekrar deneyiniz.");
+        }
+      }
+      const result = clearLegacyCookie(
+          NextResponse.json(
+              {success: true},
+              {headers: {'Cache-Control': 'no-store'}},
+          ),
+      );
+
+      result.cookies.set(refreshSession, '', {...options, secure, maxAge: 0});
+
+      return result
     }
+
     if(post && path === 'session/login') {
       const form = await request.formData().catch(()=>null);
       if(!form) return error(422,'Giriş isteği form biçiminde olmalı.');

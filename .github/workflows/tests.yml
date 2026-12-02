@@ -43,3 +43,26 @@ jobs:
           _BLOCK_DURATION: 500
 
         run: uv run python -m pytest -v
+
+  docker-build:
+    name: Docker Build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build backend image
+        run: docker build -t ges-battery-api:pr .
+
+
+
+
+
+
+
+
+
+
+

@@ -16,7 +16,7 @@ from database.database import engine
 from redis import Redis
 from redis.backoff import NoBackoff
 from redis.retry import Retry
-
+from api.config.config import Config
 
 setup_logging()         # logları uygulama çalışınca bir kez sertup eder. 1 kere çalıştırmam yeterli
 
@@ -34,12 +34,11 @@ app = FastAPI(
     # openapi_url=None,
 )
 
-healt_redis = Redis(
-    host="localhost",
-    port=6379,
+healt_redis = Redis.from_url(
+    Config._REDIS_URL or "redis://localhost:6379/0",
     socket_connect_timeout=2,
     socket_timeout=2,
-    retry=Retry(NoBackoff(), 0)
+    retry=Retry(NoBackoff(), 0),
 )
 
 @app.get('/health/ready', tags=["Health"])

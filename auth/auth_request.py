@@ -27,7 +27,11 @@ load_dotenv(BASE_DIR / '.env')
 
 auth = APIRouter()
 
-redis_client = redis.Redis(host="localhost", port=6379, db=0, decode_responses=True)
+redis_client = redis.Redis.from_url(
+    Config._REDIS_URL or "redis://localhost:6379/0",
+    decode_responses=True,
+)
+
 MAX_ATTEMPTS = Config._MAX_ATTEMPTS
 BLOCK_DURATION = Config._BLOCK_DURATION
 

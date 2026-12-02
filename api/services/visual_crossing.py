@@ -1,4 +1,6 @@
-﻿import requests
+﻿from datetime import date
+
+import requests
 import logging
 
 from api.config.config import settings
@@ -76,6 +78,41 @@ class OOP_VisualCrossing():
 
             raise WeatherDataError("Visual crossing beklenmeyen veri frmatı döndürdü.") from e
         logger.info("Weather API verileri çekildi")
+
+        return result
+
+    def get_past_weather_data(self, enlem: float, boylam: float, baslangıc_taihi: date, bitis_tarihi: date):
+        self.__token_varmi()
+
+        try:
+            url = f"{self.base_url.rstrip('/')}/{enlem},{boylam}/{baslangıc_taihi}/{bitis_tarihi}"
+
+            data = get_weather_params(
+                token=self.token,
+                elements=BASIC_ELEMENTS
+            )
+
+            response = self.session.get(
+                url,
+                params=data,
+                timeout=30
+            )
+
+            response.raise_for_status()
+
+        except requests.exceptions.RequestException as e:
+            handle_request_error(
+                e,
+                service_name="visual_crossing_past"
+            )
+
+        try:
+            result = response.json()
+        except ValueError as e:
+            logger.exception("Visual crossing geçersiz json döndürdü.")
+
+            raise WeatherDataError("Visual crossing beklenmeyen veri formatı döndürdü.") from e
+        logger.info("Geçmiş wether API verileri çekilde")
 
         return result
 

@@ -81,11 +81,11 @@ class OOP_VisualCrossing():
 
         return result
 
-    def get_past_weather_data(self, enlem: float, boylam: float, baslangıc_taihi: date, bitis_tarihi: date):
+    def get_past_weather_data(self, enlem: float, boylam: float, tarih: date):
         self.__token_varmi()
 
         try:
-            url = f"{self.base_url.rstrip('/')}/{enlem},{boylam}/{baslangıc_taihi}/{bitis_tarihi}"
+            url = f"{self.base_url.rstrip('/')}/{enlem},{boylam}/{tarih}"
 
             data = get_weather_params(
                 token=self.token,

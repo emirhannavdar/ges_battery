@@ -1,6 +1,9 @@
 import os
+from datetime import date, timedelta, datetime, time
 
 from uuid import UUID
+from zoneinfo import ZoneInfo
+
 from dotenv import load_dotenv
 from sqlalchemy import text, create_engine
 from sqlalchemy.orm import sessionmaker, Session
@@ -166,3 +169,77 @@ def user_logout(db, user_id: int, refresh_jti: UUID) -> None:
         """), {"user_id": user_id, "refresh_jti": refresh_jti}
     )
     db.commit()
+
+ISTANBUL = ZoneInfo("Europe/Istanbul")
+
+def past_location(db, location_id: int, baslangic_tarihi: date, bitis_tarihi: date):
+    result = db.execute(
+        text("""    
+            SELECT * from weather_data
+            WHERE location_id = :location_id 
+                AND measurement_time >= :baslangic_tarihi 
+                AND measurement_time < :bitis_tarihi
+        """), {
+            "location_id": location_id,
+            "baslangic_tarihi": datetime.combine(
+                baslangic_tarihi, time.min, tzinfo=ISTANBUL
+            ),
+            "bitis_tarihi": datetime.combine(
+                bitis_tarihi + timedelta(days=1), time.min, tzinfo=ISTANBUL
+            )
+        }
+    )
+    rows = result.mappings().all()
+
+    mevcut_saatler = set()
+    for row in rows:
+        yerel_zaman = row["measurement_time"].astimezone(ISTANBUL)
+        mevcut_saatler.add((yerel_zaman.date(), yerel_zaman.hour))
+
+    eksik_tarihler = []
+    eksik_saatler = []
+
+    gun = baslangic_tarihi
+
+    while gun <= bitis_tarihi:
+        gunun_eksik_saatleri = [
+            f"{saat:02d}:00"
+            for saat in range(24)
+            if (gun, saat) not in mevcut_saatler
+        ]
+
+        if len(gunun_eksik_saatleri) == 24:
+            eksik_tarihler.append(gun.isoformat())
+
+        if gunun_eksik_saatleri:
+            eksik_saatler.append({
+                "tarih": gun.isoformat(),
+                "saatler": gunun_eksik_saatleri,
+            })
+
+        gun += timedelta(days=1)
+
+    return {
+        "veri_sayisi": len(rows),
+        "eksik_tarih_sayisi": len(eksik_tarihler),
+        "eksik_tarihler": eksik_tarihler,
+        "eksik_saat_sayisi": sum(len(item["saatler"]) for item in eksik_saatler),
+        # "eksik_saatler": eksik_saatler,
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

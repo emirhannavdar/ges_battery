@@ -67,7 +67,7 @@ _XSECRET_KEY_1=YOUR_PREVIOUS_JWT_SIGNING_SECRET
 _XSECRET_KEY_2=YOUR_ACTIVE_JWT_SIGNING_SECRET
 ```
 
-Start Redis before using the login endpoint. The login rate limiter and readiness probe connect to `localhost:6379`. `_MAX_ATTEMPTS` sets the login failure threshold. `_BLOCK_DURATION` is measured in seconds. EPİAŞ and Celery use `_REDIS_URL`. Keep `.env`, credentials, and signing keys out of Git.
+Start Redis before using the login endpoint. The login rate limiter, readiness probe, EPİAŞ token cache, and Celery use `_REDIS_URL`. `_MAX_ATTEMPTS` sets the login failure threshold. `_BLOCK_DURATION` is measured in seconds. Keep `.env`, credentials, and signing keys out of Git.
 
 ### 3. Apply database migrations
 
@@ -135,6 +135,23 @@ npm run dev
 ```
 
 Open [the dashboard](http://localhost:3000). The example `BACKEND_URL` points to `http://127.0.0.1:8071`. If you use a different port, update `frontend/.env.local` to match.
+
+## Run the published backend image
+
+GitHub Actions builds the FastAPI image when a GitHub Release is published and pushes it to GitHub Container Registry using the release tag. The image runs the API on container port `8071`. Run PostgreSQL, Redis, the Next.js dashboard, and any Celery processes separately.
+
+1. Create a `.env.docker` file using the [backend configuration above](#2-configure-the-backend). Use `KEY=value` syntax and keep this file on the deployment machine.
+2. Set `_DATABASE_URL` and `_REDIS_URL` to addresses reachable from the API container. On Docker Desktop, use `host.docker.internal` for services running on the host and keep their actual ports. On a shared Docker network, use the PostgreSQL and Redis service names. Apply the database migrations before starting the API.
+3. Pull and start the published image. Use an existing release tag for the version you want to run. If the package is private, sign in to `ghcr.io` with credentials that have package read access before pulling.
+
+   ```sh
+   docker pull ghcr.io/emirhannavdar/ges-battery-api:v2.0.1
+   docker run --rm --name ges-battery-api --env-file .env.docker -p 127.0.0.1:8072:8071 ghcr.io/emirhannavdar/ges-battery-api:v2.0.1
+   ```
+
+4. Open [the readiness endpoint](http://127.0.0.1:8072/health/ready). Expect HTTP `200`, `status: ready`, and `ok` for both PostgreSQL and Redis. If the dashboard runs directly on the same machine, set its `BACKEND_URL` to `http://127.0.0.1:8072`.
+
+The example binds the API to the Docker host's loopback interface. For a SCADA deployment, use connection settings for that device and check that its CPU architecture matches the published image. The current release workflow builds for Linux AMD64.
 
 ## API overview
 

@@ -260,3 +260,14 @@ GitHub Actions runs the Python suite with test configuration. Visual Crossing AP
 ## Author
 
 [Emirhan Navdar](https://github.com/emirhannavdar)
+
+## License
+
+Copyright (c) 2026 Emirhan Navdar.
+All rights reserved.
+
+This project is proprietary software. Unauthorized use,
+reproduction, modification, and distribution are prohibited,
+subject to applicable law and platform terms.
+
+See the [LICENSE](LICENSE) file for details.

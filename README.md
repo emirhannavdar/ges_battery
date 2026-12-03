@@ -41,6 +41,7 @@ git clone https://github.com/emirhannavdar/ges_battery.git
 cd ges_battery
 uv sync --frozen
 ```
+
 ### 2. Configure the backend
 
 Create a PostgreSQL database and add a `.env` file at the repository root. Replace the placeholders with your own settings. If PostgreSQL listens on `5433`, use that port in `_DATABASE_URL`.

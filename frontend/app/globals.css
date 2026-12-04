@@ -479,3 +479,55 @@ button:disabled svg{color:var(--muted)}
 }
 .history-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:16px}
 @media(max-width:640px){.history-filters{grid-template-columns:minmax(0,1fr)}}
+
+.production-head{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title action"}
+.production-head:has(.production-weather){grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"title weather action"}
+.production-head h1{grid-area:title}
+.production-head>a{grid-area:action;justify-self:end}
+.production-weather{grid-area:weather;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:.82rem}
+.production-weather>svg{flex:none;color:var(--green)}
+.production-weather-location{display:grid;gap:2px}
+.production-weather-location strong{font-weight:620}
+.production-weather-location time,.production-weather-location span,.production-weather-facts dt{color:var(--muted);font-size:.75rem}
+.production-weather-facts{display:flex;flex-wrap:wrap;gap:8px 12px;margin:0}
+.production-weather-facts>div{display:grid;gap:2px;border-inline-start:1px solid var(--border);padding-inline-start:12px}
+.production-weather-facts dd{margin:0;font-weight:620;white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:1080px){
+  .production-head:has(.production-weather){grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title action" "weather weather"}
+}
+@media(max-width:560px){
+  .production-head{grid-template-columns:minmax(0,1fr);grid-template-areas:"title" "action"}
+  .production-head:has(.production-weather){grid-template-columns:minmax(0,1fr);grid-template-areas:"title" "weather" "action"}
+  .production-head>a{justify-self:start}
+  .production-weather-facts{flex-basis:100%;padding-top:8px;border-top:1px solid var(--border)}
+  .production-weather-facts>div:first-child{padding-inline-start:0;border:0}
+}
+.production-status{font-variant-numeric:tabular-nums;display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;padding:12px 16px;color:var(--muted);font-size:.85rem}
+.production-connection{display:inline-flex;align-items:center;gap:8px;font-weight:600}
+.production-summary{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px}
+.production-metrics h2{font-size:.9rem;padding:14px 16px;border-bottom:1px solid var(--border)}
+.production-facts{margin:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.production-facts>div{display:grid;align-content:start;gap:8px;padding:16px;border-inline-end:1px solid var(--border);min-width:0}
+.production-facts>div:last-child{border-inline-end:0}
+.production-facts dt,.production-facts small{color:var(--muted);font-size:.82rem}
+.production-facts dd{margin:0;font-size:1.55rem;font-weight:620;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.production-facts small{font-weight:500}
+.production-inverters summary{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;cursor:pointer;list-style:none}
+.production-inverters summary::-webkit-details-marker{display:none}
+.production-inverters summary>span{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px}
+.production-inverters summary strong{font-size:.9rem;font-weight:620}
+.production-inverters summary small{color:var(--muted);font-size:.82rem}
+.production-inverters summary svg{flex:none;color:var(--muted)}
+.production-inverters[open] summary svg{transform:rotate(180deg)}
+.production-inverters[open] summary{border-bottom:1px solid var(--border)}
+.production-inverters>.table-scroll{max-height:20rem}
+.production-inverters>.notice{margin:12px 16px}
+.production-loading{padding:16px}
+.production-loading .skeleton{min-height:300px}
+@media(max-width:1040px){
+  .production-summary{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:560px){
+  .production-facts>div{padding:12px}
+  .production-facts dd{font-size:1.2rem}
+}

@@ -1,7 +1,15 @@
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from functools import lru_cache
+from math import fsum, isfinite, pi, sin
 from random import Random
 from typing import TypedDict
+
+
+MAX_GHI = 1500.0
+MINUTES = 60
+WeatherRow = Mapping[str, float | None]
+
 
 class LiveWeather(TypedDict):
     irradiance: float
@@ -9,51 +17,100 @@ class LiveWeather(TypedDict):
     cloud_cover: float | None
 
 
+def _valid_ghi(value: float | None) -> float | None:
+    if value is None or not isfinite(value) or not 0 <= value <= MAX_GHI:
+        return None
+    return float(value)
+
+
+def _boundary_slope(left: float, right: float) -> float:
+    if left == 0 or right == 0:
+        return 0.0
+    return 2 * left * right / (left + right)
+
+
+@lru_cache(maxsize=4096)
+def _minute_ghi(
+    mean: float,
+    previous: float | None,
+    following: float | None,
+    seed: str,
+) -> tuple[float, ...]:
+    if mean in (0.0, MAX_GHI):
+        return (mean,) * MINUTES
+
+    left = _boundary_slope(previous, mean) if previous is not None else mean
+    right = _boundary_slope(mean, following) if following is not None else mean
+
+    def energy(t: float) -> float:
+        return (
+            (3 * t**2 - 2 * t**3) * mean
+            + (t**3 - 2 * t**2 + t) * left
+            + (t**3 - t**2) * right
+        )
+
+    rng = Random(seed)
+    weights = [sin(pi * (i + 0.5) / MINUTES)**2 for i in range(MINUTES)]
+    noise = [rng.uniform(-1, 1) for _ in weights]
+    center = fsum(w * n for w, n in zip(weights, noise)) / fsum(weights)
+    noise = [w * (n - center) for w, n in zip(weights, noise)]
+    scale = max(1.0, max(abs(value) for value in noise))
+
+    values = [
+        MINUTES * (energy((i + 1) / MINUTES) - energy(i / MINUTES))
+        + mean * 0.03 * noise[i] / scale
+        for i in range(MINUTES)
+    ]
+
+    # Sınırlandırmadan sonra 60 dakikanın ortalamasını geri kazandır.
+    target = mean * MINUTES
+    low = -max(values)
+    high = MAX_GHI - min(values)
+
+    for _ in range(55):
+        shift = (low + high) / 2
+        total = fsum(min(MAX_GHI, max(0.0, value + shift)) for value in values)
+        if total < target:
+            low = shift
+        else:
+            high = shift
+
+    shift = (low + high) / 2
+    return tuple(min(MAX_GHI, max(0.0, value + shift)) for value in values)
+
+
 def build_minute_weather(
-        current: Mapping[str, float | None],
-        following: Mapping[str, float | None],
-        *,
-        location_id: int,
-        minute_at: datetime,
+    previous: WeatherRow | None,
+    current: WeatherRow,
+    following: WeatherRow | None,
+    *,
+    location_id: int,
+    minute_at: datetime,
 ) -> LiveWeather:
     if minute_at.utcoffset() is None:
-        raise ValueError("Dakika bilgisi saat dilimi içermelidir")
+        raise ValueError("Dakika bilgisi saat dilimi içermelidir.")
 
-    current_solar = current["solar_radiation"]
-    following_solar = following["solar_radiation"]
-    current_temp = current["temperature"]
-    following_temp = following["temperature"]
+    mean = _valid_ghi(current["solar_radiation"])
+    if mean is None:
+        raise ValueError("Geçerli saatlik ışınım kaydı bulunamadı.")
 
-    if current_solar is None or following_solar is None:
-        raise ValueError("Saatlik ışınım verisi eksik.")
-    if current_temp is None or following_temp is None:
-        raise ValueError("Saatlik sıcaklık verisi eksik.")
+    temperature = previous["temperature"] if previous is not None else None
+    if temperature is None:
+        temperature = current["temperature"]
+    if temperature is None or not -70 <= temperature <= 70:
+        raise ValueError("Geçerli saatlik sıcaklık kaydı bulunamadı.")
 
-    base_irradiance = (current_solar + following_solar) / 2
-    minute_utc = minute_at.astimezone(UTC).replace(second=0, microsecond=0)
-    random = Random(f"{location_id}:{minute_utc.isoformat()}")
-    deviation = random.choice((-1,1)) * random.uniform(0.02, 0.05)
-
-    current_cloud = current["cloud_cover"]
-    following_cloud = following["cloud_cover"]
-    cloud_cover = (
-        (current_cloud + following_cloud) / 2
-        if current_cloud is not None and following_cloud is not None
-        else None
+    minute_utc = minute_at.astimezone(UTC)
+    hour_start = minute_utc.replace(minute=0, second=0, microsecond=0)
+    values = _minute_ghi(
+        mean,
+        _valid_ghi(previous["solar_radiation"]) if previous is not None else None,
+        _valid_ghi(following["solar_radiation"]) if following is not None else None,
+        f"{location_id}:{hour_start.isoformat()}",
     )
 
     return {
-        "irradiance": max(0.0, base_irradiance * (1 + deviation)),
-        "ambient_temp": (current_temp + following_temp) / 2,
-        "cloud_cover": cloud_cover,
+        "irradiance": values[minute_utc.minute],
+        "ambient_temp": temperature,
+        "cloud_cover": current["cloud_cover"],
     }
-
-
-
-
-
-
-
-
-
-

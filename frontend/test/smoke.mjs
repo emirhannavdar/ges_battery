@@ -48,6 +48,8 @@ let managedRole = 'viewer';
 let locationSupportsEmail = false;
 let managedLocation = {il:'Ankara',ilce:'Çankaya'};
 let sessionStatus = 'created';
+let overviewConnected = true;
+let overviewMinute = 540;
 let hasFault = false;
 let stepped = false;
 const sessionId = '2f3b7b4a-5b20-40bf-a956-5e4bc57c103a';
@@ -182,6 +184,27 @@ const fixture = createServer(async (request,response)=>{
       default: return send(404,{detail:'Bilinmeyen oturum işlemi'});
     }
   }
+  if(path === '/inverter/live/overview') {
+    const today = [{minute:540,kwh:10.2}];
+    if(overviewMinute === 541) today.push({minute:541,kwh:21.4});
+    return send(200,{
+      connected:overviewConnected,active:true,
+      site:{inverter_count:10,inverter_ac_rated_kw:100},
+      weather:{
+        il:locationId === 7 ? 'Ankara' : 'İzmir',ilce:locationId === 7 ? 'Çankaya' : 'Konak',
+        hour_start:'2026-04-02T06:00:00Z',temperature_c:locationId === 7 ? null : 18.4,
+        cloud_cover_pct:locationId === 7 ? null : 35,irradiance_w_m2:locationId === 7 ? null : 422,
+      },
+      latest:{minute_at:overviewMinute === 540 ? '2026-04-02T09:00:00+03:00' : '2026-04-02T09:01:00+03:00',
+        grid_power_kw:overviewMinute === 540 ? 612.5 : 672.3,
+        inverter_power_kw:overviewMinute === 540 ? 618.69 : 679.09,
+        inverters:Object.fromEntries(Array.from({length:10},(_,i)=>[
+          'inverter_'+(i+1),overviewMinute === 540 ? 61.869 : 67.909,
+        ]))},
+      today:{date:'2026-04-02',points:today,inverter_kwh:overviewMinute === 540 ? 10.3115 : 21.6297},
+      yesterday:{date:'2026-04-01',points:[{minute:539,kwh:9.4},{minute:540,kwh:19.2},{minute:541,kwh:28.7}]},
+    });
+  }
   if(path === '/inverter/simulations') {
     const search = url.searchParams.get('search');
     const limit = Number(url.searchParams.get('limit') ?? rows.length);
@@ -264,7 +287,9 @@ try {
   await page.type('[name=password]','test-only');
   await Promise.all([page.waitForNavigation(),page.click('.login-form .primary')]);
   await contains('Test Operatörü');
-  await contains('8.002');
+  await contains('612,5');
+  await contains('Şebekeye verilen birikimli enerji');
+  await page.waitForSelector('.chart-panel canvas');
   assert.ok(browserSentBearer,'Protected browser requests must use Authorization');
   assert.equal(await page.evaluate(()=>document.cookie.includes('ges_session')),false);
   assert.ok(!(await browser.defaultBrowserContext().cookies()).some(item=>item.name==='ges_session'));
@@ -274,6 +299,8 @@ try {
   assert.equal(await page.evaluate(()=>document.cookie.includes('ges_refresh')),false);
   assert.equal(await page.evaluate(()=>fetch('/api/inverter/simulations').then(response=>response.status)),401);
   assert.equal(refreshCount,0);
+  await page.click('a[href="/gunluk-ozet"]');
+  await contains('8.002');
   currentAccessToken = 'rotated-access-token';
   await page.click('nav a[href="/gecmis"]');
   await contains('8.001');
@@ -301,7 +328,22 @@ try {
   assert.equal(new URL(page.url()).pathname,'/gecmis');
   denyPermission = false;
   await go('/');
-  await contains('8.002');
+  await contains('612,5');
+  await contains('Sahada 10 invertör');
+  await page.click('.production-inverters summary');
+  await contains('61,869');
+  assert.equal(await page.$$eval('.production-inverters tbody tr',rows=>rows.length),10);
+  await page.click('.production-inverters summary');
+  assert.match(await page.$eval('#production-power-heading + dl',element=>element.textContent),/618,69 kW/);
+  assert.match(await page.$eval('#production-energy-heading + dl',element=>element.textContent),/10,312 kWh/);
+  const weatherSummary = '.production-head .production-weather';
+  assert.match(await page.$eval(weatherSummary,element=>element.textContent), /Konak, İzmir.*18,4 °C.*%35.*422 W\/m²/);
+  overviewMinute = 541;
+  await contains('672,3');
+  overviewConnected = false;
+  await contains('Simülatöre ulaşılamıyor');
+  await contains('672,3');
+  overviewConnected = true;
   assert.equal(await page.evaluate(()=>Object.values(localStorage).some(value=>value.includes('access-token') || value.includes('smoke-test-token'))),false);
   for(const width of [375,768,1440]){
     await page.setViewport({width,height:850});
@@ -314,7 +356,7 @@ try {
     if(process.env.CAPTURE_UI){
       mkdirSync('.qa',{recursive:true});
       await delay(600);
-      await page.screenshot({path:'.qa/dashboard-'+width+'.png',fullPage:true});
+      await page.screenshot({path:'.qa/live-production-'+width+'.png',fullPage:true});
     }
   }
   await page.click('nav a[href="/gecmis"]');
@@ -405,6 +447,9 @@ try {
   await page.type('[name=ilce]','Çankaya');
   await click('Konumu kaydet');
   await contains('#7');
+  await go('/');
+  await contains('Bu saat için hava verisi yok');
+  assert.match(await page.$eval(weatherSummary,element=>element.textContent), /Çankaya, Ankara/);
 
   role = 'viewer';
   await go('/yeni');
@@ -500,7 +545,7 @@ try {
   await page.type('[name=username]','operator');
   await page.type('[name=password]',configuredPassword);
   await Promise.all([page.waitForNavigation(),page.click('.login-form .primary')]);
-  await contains('8.002');
+  await contains('672,3');
   await page.click('button[aria-label="Çıkış yap"]');
   await page.waitForSelector('.login-form');
   assert.ok(!(await browser.defaultBrowserContext().cookies()).some(item=>item.name==='ges_refresh'));

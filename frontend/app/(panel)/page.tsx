@@ -1,2 +1,5 @@
-import {Dashboard} from '@/components/results';
-export default function Page(){return <Dashboard/>}
+import {LiveProduction} from '@/components/live-production';
+
+export default function Page() {
+  return <LiveProduction/>;
+}

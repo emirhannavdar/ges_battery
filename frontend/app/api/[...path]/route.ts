@@ -17,7 +17,7 @@ const paths = {
     /^visual_crossing\/(?:controle\/past\/data|weather\/full)$/,
     new RegExp('^epias/PTF/(?:Summary/' + localDate + '|' + timestamp + '/' + timestamp + ')$'),
     /^health\/ready$/,
-    /^inverter\/live\/sessions$/,
+    /^inverter\/live\/(?:sessions|overview)$/,
     new RegExp('^inverter/live/sessions/' + uuid + '/readings$', 'i'),
   ],
   write: [

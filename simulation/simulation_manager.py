@@ -13,7 +13,9 @@ class SimulationManager:
             inverter_count: int = 3,
             inverter_ac_rated_kw: float = 900,
             inverter_dc_rated_kw: float = 1000,
-            ekk_active_power_limit_kw: float = 800
+            ekk_active_power_limit_kw: float = 800,
+            *,
+            inverter_apparent_rated_kva: float = 1000,
     ):
         if inverter_count < 1:
             raise ValueError("En az bir invertör olmalı.")
@@ -31,12 +33,14 @@ class SimulationManager:
             "inverter_count": inverter_count,
             "inverter_ac_rated_kw": inverter_ac_rated_kw,
             "inverter_dc_rated_kw": inverter_dc_rated_kw,
-            "ekk_active_power_limit_kw": ekk_active_power_limit_kw
+            "ekk_active_power_limit_kw": ekk_active_power_limit_kw,
+            "inverter_apparent_rated_kva": inverter_apparent_rated_kva,
         }
 
         inverter_config = InverterConfig(
             ac_rated_kw=inverter_ac_rated_kw,
-            dc_rated_kw=inverter_dc_rated_kw
+            dc_rated_kw=inverter_dc_rated_kw,
+            apparent_rated_kva=inverter_apparent_rated_kva,
         )
 
         self.inverters = {
@@ -105,6 +109,7 @@ class SimulationManager:
             datetime_hours=None,
             *,
             allow_clock_gap: bool = False,
+            panel_irradiance_w_m2: float | None = None
     ):
         requested_time = self.clock.validate_step(
             date_value=datetime_days,
@@ -113,28 +118,31 @@ class SimulationManager:
             allow_gap=allow_clock_gap
         )
 
-        cell_temp = ambient_temp + (irradiance / 800) * 20
+        use_pvwatts = panel_irradiance_w_m2 is not None
+        if panel_irradiance_w_m2 is None:
+            inverter_irradiance = irradiance
+            cell_temp = ambient_temp + inverter_irradiance * 20 / 800
+        else:
+            inverter_irradiance = panel_irradiance_w_m2
+            cell_temp = ambient_temp + (45.0 - 20.0) * inverter_irradiance / 800
 
         inverter_results = {}
         available_active_kw = 0.0
         total_active_kw = 0.0
         total_reactive_kvar = 0.0
 
-        # 1. Her invertörün üretim potansiyelini hesapla
-        # Bu hesap mevcut inverter.step() ile aynı
-        # fiziksel DC güç modelini kullanmalıdır.
         available_by_inverter = {}
 
         for name, inverter in self.inverters.items():
             available_kw = inverter.calculate_available_power(
-                irradiance_w_m2=irradiance,
-                cell_temperature_c=cell_temp
+                irradiance_w_m2=inverter_irradiance,
+                cell_temperature_c=cell_temp,
+                use_pvwatts=use_pvwatts,
             )
 
             available_by_inverter[name] = available_kw
             available_active_kw += available_kw
 
-        # 2. EKK'nin şebeke limitini invertör tarafına çevir
         efficiency = self.transformer.efficiency
 
         if efficiency <= 0:
@@ -149,7 +157,6 @@ class SimulationManager:
             max_inverter_power_kw
         )
 
-        # 3. EKK komutunu kullanılabilir güce göre dağıt
         for name, inverter in self.inverters.items():
             available_kw = available_by_inverter[name]
 
@@ -165,12 +172,12 @@ class SimulationManager:
                 )
             )
 
-        # 4. Gerçek saatlik üretimi hesapla
         for name, inverter in self.inverters.items():
             inverter.step(
-                irradiance_w_m2=irradiance,
+                irradiance_w_m2=inverter_irradiance,
                 cell_temperature_c=cell_temp,
-                dt_seconds=dt_seconds
+                dt_seconds=dt_seconds,
+                use_pvwatts=use_pvwatts,
             )
 
             data = inverter.get_data()
@@ -184,12 +191,14 @@ class SimulationManager:
                 "datetime_hours": datetime_hours
             })
 
+            if panel_irradiance_w_m2 is not None:
+                data["poa_irradiance_w_m2"] = panel_irradiance_w_m2
+
             inverter_results[name] = data
 
             total_active_kw += data["ac_power_kw"]
             total_reactive_kvar += data["reactive_power_kvar"]
 
-        # 5. Kısılan üretim potansiyelini hesapla
         power_difference_kw = (
                 available_active_kw - total_active_kw
         )
@@ -204,7 +213,6 @@ class SimulationManager:
                 curtailed_power_kw * dt_seconds / 3600
         )
 
-        # 6. Enerji analizörü
         analyzer_reading = self.analyzer.measure(
             active_power_kw=total_active_kw,
             reactive_power_kvar=total_reactive_kvar,
@@ -213,13 +221,11 @@ class SimulationManager:
             dt_seconds=dt_seconds
         )
 
-        # 7. Trafo
         transformer_data = self.transformer.step(
             active_power_kw=total_active_kw,
             reactive_power_kvar=total_reactive_kvar
         )
 
-        # 8. EKK ölçüm ve reaktif güç kontrolü
         ekk_reading = self.ekk.control(
             measured_active_power_kw=transformer_data[
                 "output_power_kw"
@@ -232,7 +238,6 @@ class SimulationManager:
             transformer_efficiency=efficiency
         )
 
-        # Reaktif güç komutu sonraki adım için uygulanır
         reactive_command = ekk_reading.reactive_command_kvar
         command_per_inverter = (
                 reactive_command / len(self.inverters)
@@ -382,18 +387,3 @@ class SimulationManager:
             )
 
         return manager
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

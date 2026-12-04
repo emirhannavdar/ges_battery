@@ -98,7 +98,7 @@ def test_auth_token_if_not_user():
             )
 
             assert response.status_code == 401
-            assert response.json() == {"error_description": "Kullanıcı bulunamadı."}
+            assert response.json() == {"error_description": "Kullanıcı adı veya şifre hatalı!"}
         finally:
             app.dependency_overrides.pop(get_db, None)
 
@@ -157,7 +157,7 @@ def test_auth_token_not_true_password(authenticated_client):
                 }
             )
             assert response.status_code == 401
-            assert response.json() == {"error_description": "Şifre yanlış."}
+            assert response.json() == {"error_description": "Kullanıcı adı veya şifre hatalı!"}
         finally:
             app.dependency_overrides.pop(get_db, None)
 

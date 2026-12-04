@@ -3,12 +3,14 @@
 import {useRef} from 'react';
 import Link from 'next/link';
 import {post} from '@/lib/client';
-import {roleLabels, type Role} from '@/lib/contracts';
+import {roleLabel} from '@/lib/contracts';
 import {useProfile} from './session-gate';
-import {Feedback, ModuleTabs, PageHead, SectionForm, formText, useAction} from './workspace';
+import {Feedback, ModuleTabs, PageHead, PlaceFields, SectionForm, formText, useAction} from './workspace';
+import {AdminUsers, RoleField, useRoles} from './admin-users';
+import {Failure, Loading} from './data';
 
 const profileTabs = [['profil','Profil ve konum'],['parola','Parola']] as const;
-const accountTabs = [...profileTabs, ['yeni','Yeni hesap']] as const;
+const accountTabs = [...profileTabs, ['yeni','Yeni hesap'], ['kullanicilar','Kullanıcı yönetimi']] as const;
 
 export function Account({requested}: {requested?:string}) {
   const {user, refresh} = useProfile();
@@ -18,24 +20,18 @@ export function Account({requested}: {requested?:string}) {
     <PageHead title="Hesap ayarları" description="Profilinizi, çalışma konumunuzu ve oturum güvenliğinizi yönetin."/>
     <ModuleTabs base="/hesap" active={current} tabs={tabs}/>
     {requested === 'yeni' && user.role !== 'admin' && <Feedback error="Yeni hesap oluşturmak için yönetici yetkisi gerekir."/>}
-    {current === 'yeni' ? <CreateAccount/> : current === 'parola' ? <PasswordForm/> : <div className="module-grid">
+    {requested === 'kullanicilar' && user.role !== 'admin' && <Feedback error="Kullanıcı yönetimi için yönetici yetkisi gerekir."/>}
+    {current === 'kullanicilar' ? <AdminUsers/> : current === 'yeni' ? <CreateAccount/> : current === 'parola' ? <PasswordForm/> : <div className="module-grid">
       <section className="panel table-panel"><h2>Profil</h2><dl className="parameter-list">
         <div><dt>Ad soyad</dt><dd>{user.full_name || '—'}</dd></div>
         <div><dt>Kullanıcı adı</dt><dd>{user.username}</dd></div>
         <div><dt>E-posta</dt><dd>{user.email || '—'}</dd></div>
-        <div><dt>Yetki</dt><dd>{roleLabels[user.role]}</dd></div>
+        <div><dt>Yetki</dt><dd>{roleLabel(user.role)}</dd></div>
         <div><dt>Konum kaydı</dt><dd>{user.location_id == null ? 'Atanmamış' : '#' + user.location_id}</dd></div>
       </dl></section>
       <LocationForm onChange={refresh}/>
     </div>}
   </>;
-}
-
-function PlaceFields() {
-  return <div className="fields">
-    <label>İl<input name="il" required maxLength={81} placeholder="Ör. Ankara" autoComplete="address-level1"/></label>
-    <label>İlçe<input name="ilce" required maxLength={100} placeholder="Ör. Yenimahalle" autoComplete="address-level2"/></label>
-  </div>;
 }
 
 function LocationForm({onChange}: {onChange:()=>Promise<void>}) {
@@ -75,6 +71,9 @@ function PasswordForm() {
 function CreateAccount() {
   const action = useAction<{username:string;message:string}>();
   const password = useRef<HTMLInputElement>(null);
+  const roles = useRoles();
+  if (roles.error) return <Failure message={roles.error} retry={roles.retry}/>;
+  if (!roles.data) return <Loading/>;
   return <div className="module-narrow">
     <SectionForm title="Kullanıcı oluştur" description="Hesabın rolünü ve başlangıç konumunu belirleyin."
       submit={values => void action.run(() => post('auth/sign', {
@@ -82,16 +81,14 @@ function CreateAccount() {
         full_name:formText(values,'full_name').trim(),
         email:formText(values,'email').trim(),
         password:formText(values,'password'),
-        role:formText(values,'role') as Role,
+        role:formText(values,'role'),
         il:formText(values,'il').trim(), ilce:formText(values,'ilce').trim(),
       }), () => {if (password.current) password.current.value = '';})} label="Hesabı oluştur" busy={action.busy}>
       <div className="fields">
         <label>Ad soyad<input name="full_name" required maxLength={100} autoComplete="off"/></label>
         <label>Kullanıcı adı<input name="username" required maxLength={50} autoComplete="off"/></label>
         <label>E-posta<input name="email" type="email" required maxLength={100} autoComplete="off"/></label>
-        <label>Yetki<select name="role" defaultValue="viewer">
-          <option value="viewer">Görüntüleyici</option><option value="operator">Operatör</option><option value="admin">Yönetici</option>
-        </select></label>
+        <RoleField label="Yetki" name="role" roles={roles.data} initial={roles.data.includes('viewer') ? 'viewer' : ''}/>
       </div>
       <PlaceFields/>
       <label>Başlangıç parolası<input ref={password} name="password" type="password" required minLength={16} maxLength={1024} autoComplete="new-password"/></label>

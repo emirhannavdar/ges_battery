@@ -44,6 +44,9 @@ let role = 'operator';
 let locationId = 1;
 let configuredPassword = 'test-only';
 let publicAccount;
+let managedRole = 'viewer';
+let locationSupportsEmail = false;
+let managedLocation = {il:'Ankara',ilce:'Çankaya'};
 let sessionStatus = 'created';
 let hasFault = false;
 let stepped = false;
@@ -61,6 +64,13 @@ const fixture = createServer(async (request,response)=>{
   const chunks = [];
   for await(const chunk of request) chunks.push(chunk);
   const body = Buffer.concat(chunks).toString();
+  if(path === '/openapi.json') return send(200,{
+    paths:{'/auth/update/location':{post:{requestBody:{content:{'application/json':{schema:{$ref:'#/components/schemas/UpLocation'}}}}}}},
+    components:{schemas:{
+      SignUpForm:{properties:{role:{enum:['admin','operator','viewer','analyst']}}},
+      UpLocation:{properties:{il:{},ilce:{},...(locationSupportsEmail ? {email:{}} : {})}},
+    }},
+  });
   if(path === '/auth/register'){
     assert.equal(request.headers.authorization,undefined);
     const values = JSON.parse(body);
@@ -90,6 +100,18 @@ const fixture = createServer(async (request,response)=>{
   if(!allowToken || request.headers.authorization !== 'Bearer '+currentAccessToken) return send(401,{detail:'Oturum geçersiz'});
   if(denyPermission) return send(403,{detail:'Yetkiniz yok'});
   if(path === '/auth/users/me') return send(200,{id:1,username:'operator',full_name:'Test Operatörü',email:'test@example.test',role,location_id:locationId,access_token:authToken});
+  if(path === '/auth/admin/users'){
+    assert.equal(role,'admin');
+    return send(200,{users:[{email:'managed@example.test',role:managedRole,...managedLocation}]});
+  }
+  if(path === '/auth/update/role'){
+    assert.equal(role,'admin');
+    const values = JSON.parse(body);
+    assert.equal(values.email,'managed@example.test');
+    assert.equal(values.new_role,'analyst');
+    managedRole = values.new_role;
+    return send(200,{success:true,new_role:managedRole});
+  }
   if(path === '/auth/sign'){
     if(role !== 'admin') return send(403,{detail:'Yetkiniz yok'});
     const values = JSON.parse(body);
@@ -98,7 +120,15 @@ const fixture = createServer(async (request,response)=>{
     return send(201,{username:values.username,message:'Hesap oluşturuldu.'});
   }
   if(path === '/auth/update/location'){
-    assert.equal(JSON.parse(body).il,'Ankara');
+    const values = JSON.parse(body);
+    if (values.email) {
+      assert.ok(locationSupportsEmail);
+      assert.equal(role,'admin');
+      assert.equal(values.email,'managed@example.test');
+      managedLocation = {il:values.il,ilce:values.ilce};
+      return send(200,{success:true});
+    }
+    assert.equal(values.il,'Ankara');
     locationId = 7;
     return send(200,{success:true,new_location:'Ankara',new_location_id:locationId});
   }
@@ -383,6 +413,11 @@ try {
   await go('/hesap?islem=yeni');
   await contains('Yeni hesap oluşturmak için yönetici yetkisi gerekir.');
   assert.equal(await page.$('[name=full_name]'),null);
+  await go('/hesap?islem=kullanicilar');
+  await contains('Kullanıcı yönetimi için yönetici yetkisi gerekir.');
+  const directoryDenied = await fetch(origin+'/api/auth/admin/users',{headers:{Authorization:'Bearer '+currentAccessToken}});
+  assert.equal(directoryDenied.status,403);
+
 
   role = 'admin';
   await go('/hesap?islem=yeni');
@@ -395,6 +430,24 @@ try {
   await page.type('[name=password]','test-password-new!');
   await click('Hesabı oluştur');
   await contains('new-viewer hesabı oluşturuldu.');
+
+  await go('/hesap?islem=kullanicilar');
+  await page.waitForSelector('select');
+  await page.select('select','managed@example.test');
+  await page.waitForSelector('select[name="new_role"] option[value="analyst"]',{visible:false});
+  await page.select('select[name="new_role"]','analyst');
+  await click('Rolü kaydet');
+  await contains('Yeni rol kaydedildi: analyst.');
+  await setValue('il','İzmir');
+  await setValue('ilce','Konak');
+  await click('Kullanıcı konumunu kaydet');
+  await contains('konum API’sinin hedef e-postayı kabul etmesi gerekir.');
+  assert.deepEqual(managedLocation,{il:'Ankara',ilce:'Çankaya'});
+  locationSupportsEmail = true;
+  await click('Kullanıcı konumunu kaydet');
+  await contains('Kullanıcının çalışma konumu güncellendi.');
+  assert.deepEqual(managedLocation,{il:'İzmir',ilce:'Konak'});
+
 
   await go('/hava?islem=ayrinti');
   await click('Ayrıntılı veriyi getir');
@@ -480,7 +533,7 @@ try {
   assert.equal(session,undefined);
   assert.ok(!(await browser.defaultBrowserContext().cookies()).some(item=>item.name==='ges_refresh'));
   assert.deepEqual(errors,[]);
-  console.log('Smoke passed: session renewal, daily readiness, public registration, account and roles, weather, market, service health and inverter sessions.');
+  console.log('Smoke passed: session renewal, daily readiness, public registration, account, admin user management, weather, market, service health and inverter sessions.');
 } finally {
   await browser?.close();
   app.kill();

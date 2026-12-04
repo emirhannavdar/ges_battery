@@ -74,3 +74,10 @@ export function useAction<T>() {
 export function formText(values:FormData, field:string) {
   return String(values.get(field) ?? '');
 }
+
+export function PlaceFields({province = '', district = ''}: {province?:string;district?:string}) {
+  return <div className="fields">
+    <label>İl<input name="il" defaultValue={province} required maxLength={81} placeholder="Ör. Ankara" autoComplete="address-level1"/></label>
+    <label>İlçe<input name="ilce" defaultValue={district} required maxLength={100} placeholder="Ör. Yenimahalle" autoComplete="address-level2"/></label>
+  </div>;
+}

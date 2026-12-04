@@ -44,6 +44,19 @@ def get_user_db(db, username: str):
 
     return result.mappings().first()
 
+def post_user_new_password(db: Session, user_id: int, old_hash: str, new_hash: str) -> bool:
+    result = db.execute(
+        text("""
+            UPDATE users
+            SET hashed_password = :new_hash, refresh_jti = NULL
+            WHERE id = :user_id AND hashed_password = :old_hash AND disabled IS NOT TRUE
+        """),
+        {"user_id": user_id, "old_hash": old_hash, "new_hash": new_hash},
+    )
+    db.commit()
+    return result.rowcount == 1
+
+
 def get_location(db, county: str, district: str):
     result = db.execute(
         text("""
@@ -175,8 +188,10 @@ ISTANBUL = ZoneInfo("Europe/Istanbul")
 def past_location(db, location_id: int, baslangic_tarihi: date, bitis_tarihi: date):
     result = db.execute(
         text("""    
-            SELECT * from weather_data
-            WHERE location_id = :location_id 
+            SELECT measurement_time FROM weather_data
+            WHERE location_id = :location_id
+                AND temperature IS NOT NULL
+                AND solar_radiation IS NOT NULL
                 AND measurement_time >= :baslangic_tarihi 
                 AND measurement_time < :bitis_tarihi
         """), {
@@ -224,22 +239,5 @@ def past_location(db, location_id: int, baslangic_tarihi: date, bitis_tarihi: da
         "eksik_tarih_sayisi": len(eksik_tarihler),
         "eksik_tarihler": eksik_tarihler,
         "eksik_saat_sayisi": sum(len(item["saatler"]) for item in eksik_saatler),
-        # "eksik_saatler": eksik_saatler,
+        "eksik_saatler": eksik_saatler,
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

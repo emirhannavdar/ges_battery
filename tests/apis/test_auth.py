@@ -15,6 +15,48 @@ def test_auth_sign_without_token():
     response = client.post("/auth/sign")
     assert response.status_code == 401
 
+def registration_payload():
+    return {
+        "username": "new-user",
+        "full_name": "New User",
+        "email": "Test@Example.test",
+        "password": "fixture-new-account!",
+    }
+
+
+def test_public_registration_creates_only_viewer(monkeypatch):
+    db = MagicMock()
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
+    with patch("auth.auth_request.create_user_db") as create, \
+         patch("auth.auth_request.get_hashed_password", return_value="stored-hash"):
+        response = client.post("/auth/register", json=registration_payload())
+
+    assert response.status_code == 201
+    assert "access_token" not in response.json()
+    create.assert_called_once_with(
+        db=db, username="new-user", full_name="New User", email="test@example.test",
+        hashed_password="stored-hash", role="viewer", location_id=None,
+    )
+
+
+def test_registration_rejects_requested_role():
+    with patch("auth.auth_request.create_user_db") as create:
+        response = client.post("/auth/register", json={**registration_payload(), "role": "admin"})
+
+    assert response.status_code == 422
+    create.assert_not_called()
+
+
+def test_registration_rate_limits_anonymous_requests(mock_redis):
+    mock_redis.set("registration:testclient", 10, ex=60)
+    with patch("auth.auth_request.create_user_db") as create:
+        response = client.post("/auth/register", json=registration_payload())
+
+    assert response.status_code == 429
+    assert 0 < mock_redis.ttl("registration:testclient") <= 60
+    create.assert_not_called()
+
+
 def test_auth_users_me_without_token():
     response = client.get("/auth/users/me")
     assert response.status_code == 401

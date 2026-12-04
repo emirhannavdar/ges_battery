@@ -6,6 +6,35 @@ const options = sessionOptions;
 const error = (status:number,detail:string) => NextResponse.json({detail},{
   status,headers:{'Cache-Control':'no-store'},
 });
+const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const localDate = '\\d{4}-\\d{2}-\\d{2}';
+const timestamp = localDate + 'T\\d{2}:\\d{2}:\\d{2}(?:Z|[+-]\\d{2}:\\d{2})';
+const paths = {
+  read: [
+    /^inverter\/simulations(?:\/(?:[1-9]\d*|compare))?$/,
+    new RegExp('^inverter/sessions/' + uuid + '(?:/data)?$', 'i'),
+    /^inverter\/(?:weather-readiness|sessions)$/,
+    /^visual_crossing\/(?:controle\/past\/data|weather\/full)$/,
+    new RegExp('^epias/PTF/(?:Summary/' + localDate + '|' + timestamp + '/' + timestamp + ')$'),
+    /^health\/ready$/,
+  ],
+  write: [
+    /^auth\/(?:sign|reset\/password|update\/location)$/,
+    /^inverter\/(?:daily|sessions)$/,
+    new RegExp('^inverter/sessions/' + uuid + '/(?:start|step|reset|fault(?:/reset/inverter_[0-9]+)?)$', 'i'),
+    /^epias\/(?:PTF|KPTF|token)$/,
+  ],
+};
+const jsonWrites = [
+  /^auth\//,
+  /^inverter\/(?:daily|sessions)$/,
+  /\/(?:step|fault)$/,
+  /^epias\/token$/,
+];
+const weatherImports = new Map([
+  ['weather/import', '/visual_crossing'],
+  ['weather/backfill', '/visual_crossing/past/data'],
+]);
 type Context = {params:Promise<{path:string[]}>};
 
 async function handle(request:NextRequest, context:Context) {
@@ -104,30 +133,51 @@ async function handle(request:NextRequest, context:Context) {
         access_token:body.access_token,token_type:'bearer',
       },{headers:{'Cache-Control':'no-store'}}));
     }
-    const allowed = post ? path === 'inverter/daily'
-      : path === 'session/user' || /^inverter\/simulations(?:\/(?:[1-9]\d*|compare))?$/.test(path);
-    if(!allowed) return error(404,'İşlem bulunamadı.');
+    const weatherTarget = post ? weatherImports.get(path) : undefined;
+    const profile = !post && path === 'session/user';
+    const registration = post && path === 'session/register';
+    const allowed = registration || profile || weatherTarget || paths[post ? 'write' : 'read'].some(pattern => pattern.test(path));
+    if (!allowed) return error(404, 'İşlem bulunamadı.');
+
     const authorization = request.headers.get('authorization');
-    if(!authorization || !/^Bearer\s+\S+$/i.test(authorization)) {
-      return error(401,'Access token gerekli.');
+    if (!registration && (!authorization || !/^Bearer\s+\S+$/i.test(authorization))) {
+      return error(401, 'Access token gerekli.');
     }
-    const init:RequestInit = {headers:{Authorization:authorization}};
-    if(post) {
-      const parsed = daily.safeParse(await request.json().catch(()=>null));
-      if(!parsed.success) return error(422,parsed.error.issues.map(issue=>issue.message).join(' '));
-      Object.assign(init,{
-        method:'POST',headers:{Authorization:authorization,'Content-Type':'application/json'},
-        body:JSON.stringify(parsed.data),
-      });
+
+    const headers = new Headers();
+    if (!registration && authorization) headers.set('Authorization', authorization);
+    const init: RequestInit = {headers, method: post && !weatherTarget ? 'POST' : 'GET'};
+    if (post && !weatherTarget && (registration || jsonWrites.some(pattern => pattern.test(path)))) {
+      let body: unknown = await request.json().catch(() => null);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return error(422, 'Geçerli bir form gönderin.');
+      if (path === 'inverter/daily') {
+        const parsed = daily.safeParse(body);
+        if (!parsed.success) return error(422, parsed.error.issues.map(issue => issue.message).join(' '));
+        body = parsed.data;
+      }
+      headers.set('Content-Type', 'application/json');
+      init.body = JSON.stringify(body);
     }
-    const target = path === 'session/user' ? '/auth/users/me' : '/' + path + request.nextUrl.search;
-    const response = await backend(target,init);
-    let body = await response.json().catch(()=>({detail:'Sunucudan geçerli yanıt alınamadı.'}));
-    if(path === 'session/user' && response.ok) {
-      const {username,full_name,email} = body;
-      body = {username,full_name,email};
+
+    // Next decodes route segments. Encode each one before constructing the upstream URL.
+    const target = registration ? '/auth/register' : profile ? '/auth/users/me'
+      : (weatherTarget || '/' + path.split('/').map(encodeURIComponent).join('/')) + request.nextUrl.search;
+    const response = await backend(target, init);
+    let body = await response.json().catch(() => null);
+    if (body === null) return error(502, 'Sunucudan geçerli yanıt alınamadı.');
+    if (profile && response.ok) {
+      const {id, username, full_name, email, role, location_id} = body;
+      body = {id, username, full_name, email, role, location_id};
     }
-    return NextResponse.json(body,{status:response.status,headers:{'Cache-Control':'no-store'}});
+    if (Array.isArray(body.detail)) {
+      body.detail = body.detail.map(({loc, msg}: {loc: unknown; msg: unknown}) => ({loc, msg}));
+    }
+    const result = NextResponse.json(body, {status: response.status, headers: {'Cache-Control': 'no-store'}});
+    if (response.ok && path === 'auth/reset/password') {
+      result.cookies.set(refreshSession, '', {...options, secure, maxAge: 0});
+      return clearLegacyCookie(result);
+    }
+    return result;
   } catch {
     return error(502,'FastAPI bağlantısı kurulamadı veya yanıt zaman aşımına uğradı.');
   }

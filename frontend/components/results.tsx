@@ -4,8 +4,9 @@ import {useCallback,useEffect,useState} from 'react';
 import {Activity, ArrowDown, ArrowUpRight, CalendarDays, ChevronLeft, CircuitBoard, Download, Gauge, PlugZap, TrendingDown, Zap} from 'lucide-react';
 import {date,number,type Detail,type Hour} from '@/lib/contracts';
 import {Chart,type Series} from './chart';
-import {detail,Empty,Failure,list,Loading,useLoad} from './data';
+import {detail,Empty,Failure,simulationPage,Loading,useLoad} from './data';
 import {NewLink} from './shell';
+import {useProfile} from './session-gate';
 
 export const energy = [
   ['total_inverter_energy_kwh','İnvertör enerjisi','amber',Zap],
@@ -15,12 +16,23 @@ export const energy = [
 ] as const;
 
 export function Dashboard() {
+  const {user} = useProfile();
+  if (user.role === 'viewer') return <>
+    <header className="page-head"><div><h1>Çalışma alanı</h1><p>Hesabınızı ve servis bağlantılarını görüntüleyin.</p></div></header>
+    <section className="panel table-panel"><h2>{user.full_name || user.username}</h2><p>Simülasyon ve veri işlemleri için operatör veya yönetici yetkisi gerekir.</p>
+      <div className="table-actions"><Link className="secondary" href="/hesap">Hesap ayarları</Link><Link className="secondary" href="/servisler">Servis durumu</Link></div>
+    </section>
+  </>;
+  return <ProductionDashboard/>;
+}
+
+function ProductionDashboard() {
   const query = useLoad(latest);
   return <><header className="page-head"><div><h1>Üretim genel bakışı</h1><p>En son kaydedilen günlük simülasyon.</p></div><NewLink/></header>
     {query.error ? <Failure message={query.error} retry={query.retry}/> : query.data === undefined ? <Loading/> : query.data ? <Overview run={query.data}/> : <Empty/>}</>;
 }
 async function latest() {
-  const [first] = await list();
+  const {simulations:[first]} = await simulationPage(new URLSearchParams({limit:"1"}));
   return first ? detail(first.id) : null;
 }
 
@@ -71,7 +83,7 @@ function Overview({run,details=false}:{run:Detail;details?:boolean}) {
       {energy.map(([key,label,tone,Icon])=><Metric key={key} icon={Icon} label={label} value={run[key]} unit="kWh" tone={tone}/>)}
     </div>
     <div className="production-layout">
-      <Chart title="Saatlik aktif güç" description="İnvertör üretimi ve şebekeye aktarılan güç" unit="kW" hours={hours} series={[line('inverter_power_kw','İnvertör','amber'),line('grid_power_kw','Şebeke','green')]}/>
+      <Chart title="Saatlik aktif güç" description="İnvertör üretimi ve şebekeye aktarılan güç" unit="kW" hours={hours} series={[line('inverter_power_kw','İnvertör','amber'),line('grid_power_kw','Şebeke','green'),{name:'EKK limiti',tone:'muted', values:hours.map(() => run.ekk_active_power_limit_kw)}, ...(run.hourly_results.some(hour => hour.ekk_limit_exceeded) ? [{name:'Limit aşımı',tone:'red' as const,points:true,values:run.hourly_results.map(hour => hour.ekk_limit_exceeded ? hour.grid_power_kw : null)}] : [])]}/>
       <aside className="panel plant-summary">
         <header><h2>Santral yapılandırması</h2><CircuitBoard size={18}/></header>
         <dl className="parameter-list">

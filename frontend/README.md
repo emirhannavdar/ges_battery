@@ -9,17 +9,21 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Tarayıcıda http://localhost:3000 adresini açın. `BACKEND_URL` sunucu tarafında kullanılır ve FastAPI'nin gerçek adresi olmalıdır. Örnekteki `127.0.0.1:8000`, yerel varsayılan kabulüdür. HTTPS sonlandıran ters vekil arkasında `FRONTEND_ORIGIN` değişkenine kullanıcının gördüğü HTTPS kökenini yazın. `SESSION_COOKIE_SECURE=true`, Secure çerez işaretini ayrıca zorunlu kılar.
+Tarayıcıda http://localhost:3000 adresini açın. `BACKEND_URL` sunucu tarafında kullanılır ve FastAPI'nin gerçek adresi olmalıdır. Örnekteki `127.0.0.1:8071`, yerel varsayılan kabulüdür. HTTPS sonlandıran ters vekil arkasında `FRONTEND_ORIGIN` değişkenine kullanıcının gördüğü HTTPS kökenini yazın. `SESSION_COOKIE_SECURE=true`, Secure çerez işaretini ayrıca zorunlu kılar.
 
-| İşlem | FastAPI |
+| Panel | İşlemler |
 | --- | --- |
-| Giriş | `POST /auth/token` (URL encoded form) |
-| Oturum yenileme | `POST /auth/refresh-access-token` (`X-Refresh-Token` başlığı) |
-| Kullanıcı | `GET /auth/users/me` |
-| Günlük simülasyon | `POST /inverter/daily` |
-| Geçmiş | `GET /inverter/simulations` |
-| Kayıt detayı | `GET /inverter/simulations/{simulation_id}` |
-| Karşılaştırma | `GET /inverter/simulations/compare?simulation_id_1=…&simulation_id_2=…` |
+| Hesap ayarları | Profil, konum ve parola güncelleme. Yöneticiler yeni hesap oluşturabilir. |
+| Yeni simülasyon | Konuma göre saatlik hava verisi kontrolü ve günlük simülasyon. |
+| Geçmiş ve karşılaştırma | Kayıt listesi, saatlik sonuçlar, karşılaştırma ve CSV. |
+| Adımlı simülasyon | Oturum oluşturma, açma, başlatma, zaman adımı, sıfırlama, invertör verisi ve arıza işlemleri. |
+| Hava verisi | Tahmin aktarımı, eksik saat kontrolü, geçmiş kayıtları tamamlama ve yöneticiye özel ayrıntılı hava verisi. |
+| EPİAŞ fiyatları | Operatör ve yönetici için PTF aktarımı. Yöneticiler için PTF geçmişi, günlük özet, KPTF ve TGT. |
+| Servis durumu | PostgreSQL ve Redis bağlantılarının hazır olup olmadığını gösterir. |
+
+Giriş ekranındaki **Yeni hesap oluştur** bağlantısı herkes için açıktır. Bu formdan açılan hesaplar görüntüleyici rolü alır.
+
+Parola değişikliğinde mevcut parola doğrulanır ve oturum iptal edilir. İlk yönetici hesabını ve konum şemasını kök README’deki kurulum adımlarıyla oluşturun.
 
 Access token yalnızca tarayıcıdaki JavaScript modülünün belleğinde tutulur. Tarayıcı Next.js'e, Next.js de FastAPI'ye bu token'ı `Authorization: Bearer …` başlığında gönderir. Access token çereze, localStorage'a veya sessionStorage'a yazılmaz. Refresh token HttpOnly ve SameSite=Lax çerezde tutulur, süresi JWT içindeki `exp` değerinden belirlenir. Next.js refresh token'ı FastAPI'ye `X-Refresh-Token` başlığında iletir.
 

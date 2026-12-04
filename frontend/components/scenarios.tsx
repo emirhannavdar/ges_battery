@@ -1,43 +1,60 @@
 'use client';
 import Link from 'next/link';
-import {useCallback,useMemo,useState,type FormEvent} from 'react';
+import {useCallback,useState,type FormEvent} from 'react';
 import {ArrowUpRight, GitCompareArrows, Search} from 'lucide-react';
 import {api} from '@/lib/client';
-import {date,number,type Comparison,type Detail,type Envelope,type Summary} from '@/lib/contracts';
+import {date,number,type Comparison,type Detail,type Envelope} from '@/lib/contracts';
 import {Chart,type Series} from './chart';
-import {detail,Empty,Failure,list,Loading,useLoad} from './data';
+import {detail,Empty,Failure,list,simulationPage,Loading,useLoad} from './data';
 import {energy} from './results';
 import {NewLink} from './shell';
 
-async function history() {
-  const rows = await list();
-  const output: {row:Summary; details?:Detail}[] = [];
-  for(let offset=0; offset<rows.length; offset+=6) {
-    const batch = rows.slice(offset,offset+6);
-    const results = await Promise.allSettled(batch.map(row=>detail(row.id)));
-    results.forEach((result,index)=>output.push({row:batch[index],details:result.status==='fulfilled'?result.value:undefined}));
-  }
-  return output;
-}
+const pageSize = 24;
 
 export function History() {
-  const query = useLoad(history);
-  const [search,setSearch] = useState('');
-  const [day,setDay] = useState('');
-  const [order,setOrder] = useState('newest');
-  const rows = useMemo(()=>query.data?.filter(({row})=>
-    (!day || row.simulation_date===day) && [String(row.id),row.simulation_date,date(row.simulation_date)].some(value=>value.includes(search.trim().replace(/^#/,''))),
-  ).sort((a,b)=>(order==='newest'?-1:1)*(a.row.simulation_date.localeCompare(b.row.simulation_date) || a.row.id-b.row.id)),[query.data,search,day,order]);
+  const [filters,setFilters] = useState({search:'',day:'',order:'newest',offset:0});
+  const {search,day,order,offset} = filters;
+  const load = useCallback(() => {
+    const params = new URLSearchParams({order,limit:String(pageSize),offset:String(offset)});
+    if (search) params.set('search',search);
+    if (day) params.set('simulation_date',day);
+    return simulationPage(params);
+  },[search,day,order,offset]);
+  const query = useLoad(load);
+  const rows = query.data?.simulations;
+  function submit(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    setFilters({
+      search:String(values.get('search')).trim().replace(/^#/,''),
+      day:String(values.get('day')),
+      order:String(values.get('order')),
+      offset:0,
+    });
+  }
   return <><header className="page-head"><div><h1>Simülasyon geçmişi</h1><p>Kaydedilen günlük simülasyonları inceleyin.</p></div><NewLink/></header>
-  {query.error ? <Failure message={query.error} retry={query.retry}/> : !rows ? <Loading/> : !query.data?.length ? <Empty/> : <section className="panel table-panel">
-    <div className="filters"><label>Simülasyon ara<div className="search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="ID veya tarih"/></div></label>
-      <label>Simülasyon tarihi<input type="date" value={day} onChange={e=>setDay(e.target.value)}/></label>
-      <label>Sıralama<select value={order} onChange={e=>setOrder(e.target.value)}><option value="newest">Yeni tarih önce</option><option value="oldest">Eski tarih önce</option></select></label>
-    </div>
-    {rows.length ? <div className="table-scroll" tabIndex={0} aria-label="Simülasyon kayıtları"><table><thead><tr>{['Kayıt','Tarih','İnvertör','EKK (kW)','Üretim (kWh)','Şebeke (kWh)','Kısılan (kWh)','Detay'].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
-      <tbody>{rows.map(({row,details})=><tr key={row.id}><th scope="row">#{row.id}</th><td>{date(row.simulation_date)}</td><td>{row.inverter_count}</td><td>{details?number(details.ekk_active_power_limit_kw):'—'}</td><td>{number(row.total_inverter_energy_kwh)}</td><td>{number(row.total_grid_energy_kwh)}</td><td>{details?number(details.total_curtailed_energy_kwh):'—'}</td><td><Link href={'/sonuclar/'+row.id} aria-label={'Simülasyon '+row.id+' detayını görüntüle'} className="icon-button"><ArrowUpRight size={17}/></Link></td></tr>)}</tbody></table></div> : <p className="notice">Filtrelerle eşleşen kayıt bulunamadı.</p>}
-    {rows.some(row=>!row.details) && <p className="notice">Bazı kayıtların EKK ve kısılan enerji bilgileri yüklenemedi. <button className="secondary" onClick={query.retry}>Yeniden dene</button></p>}
-  </section>}</>;
+  <section className="panel table-panel">
+    <form className="history-filters" onSubmit={submit}>
+      <div className="filters"><label>Simülasyon ara<div className="search"><Search size={16}/><input name="search" maxLength={50} placeholder="ID veya tarih"/></div></label>
+        <label>Simülasyon tarihi<input name="day" type="date"/></label>
+        <label>Sıralama<select name="order" defaultValue="newest"><option value="newest">Yeni tarih önce</option><option value="oldest">Eski tarih önce</option></select></label>
+      </div>
+      <button className="secondary">Filtrele</button>
+    </form>
+    {query.error ? <Failure message={query.error} retry={query.retry}/> : !rows ? <Loading/> : rows.length === 0 ?
+      <p className="notice">{day || search ? 'Filtrelerle eşleşen kayıt bulunamadı.' : 'Henüz günlük simülasyon kaydınız yok.'}</p> :
+      <>
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Simülasyon kayıtları"><table><thead><tr>{['Kayıt','Tarih','İnvertör','EKK (kW)','Üretim (kWh)','Şebeke (kWh)','Kısılan (kWh)','Detay'].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
+          <tbody>{rows.map(row=><tr key={row.id}><th scope="row">#{row.id}</th><td>{date(row.simulation_date)}</td><td>{row.inverter_count}</td><td>{row.ekk_active_power_limit_kw == null ? '—' : number(row.ekk_active_power_limit_kw)}</td><td>{number(row.total_inverter_energy_kwh)}</td><td>{number(row.total_grid_energy_kwh)}</td><td>{row.total_curtailed_energy_kwh == null ? '—' : number(row.total_curtailed_energy_kwh)}</td><td><Link href={'/sonuclar/'+row.id} aria-label={'Simülasyon '+row.id+' detayını görüntüle'} className="icon-button"><ArrowUpRight size={17}/></Link></td></tr>)}</tbody></table></div>
+        <div className="table-actions">
+          <button className="secondary" disabled={offset === 0} onClick={() => setFilters({...filters,offset:Math.max(0,offset-pageSize)})}>Önceki sayfa</button>
+          <span>Sayfa {offset / pageSize + 1}</span>
+          <button className="secondary" disabled={query.data?.next_offset == null} onClick={() => {
+            if (query.data?.next_offset != null) setFilters({...filters,offset:query.data.next_offset});
+          }}>Sonraki sayfa</button>
+        </div>
+      </>}
+  </section></>;
 }
 
 export function Compare() {

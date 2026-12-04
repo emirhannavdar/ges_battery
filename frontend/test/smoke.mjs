@@ -38,8 +38,18 @@ let refreshUnavailable = false;
 let denyPermission = false;
 let refreshCount = 0;
 let dailyWrites = 0;
-let rotateAfterList = false;
+let rotateAfterComparison = false;
 let allowToken = true;
+let role = 'operator';
+let locationId = 1;
+let configuredPassword = 'test-only';
+let publicAccount;
+let sessionStatus = 'created';
+let hasFault = false;
+let stepped = false;
+const sessionId = '2f3b7b4a-5b20-40bf-a956-5e4bc57c103a';
+const session = () => ({id:sessionId,inverter_count:3,status:sessionStatus});
+const weather = {address:'Ankara',timezone:'Europe/Istanbul',days:[{datetime:'2026-04-02',hours:[{datetime:'11:00:00',temp:18,solarradiation:500,solarenergy:1.8,cloudcover:25}]}]};
 const paths = new Set();
 const fixture = createServer(async (request,response)=>{
   const url = new URL(request.url,'http://localhost');
@@ -51,9 +61,21 @@ const fixture = createServer(async (request,response)=>{
   const chunks = [];
   for await(const chunk of request) chunks.push(chunk);
   const body = Buffer.concat(chunks).toString();
+  if(path === '/auth/register'){
+    assert.equal(request.headers.authorization,undefined);
+    const values = JSON.parse(body);
+    assert.equal(values.role,undefined);
+    assert.equal(values.confirm_password,undefined);
+    publicAccount = values;
+    return send(201,{message:'Hesabınız oluşturuldu.'});
+  }
   if(path === '/auth/token'){
     const form = new URLSearchParams(body);
-    return request.headers['content-type']?.startsWith('application/x-www-form-urlencoded') && form.get('username')==='operator' && form.get('password')==='test-only'
+    if(publicAccount && form.get('username') === publicAccount.username && form.get('password') === publicAccount.password){
+      role = 'viewer';
+      return send(200,{access_token:currentAccessToken,refresh_token:refreshToken,token_type:'bearer'});
+    }
+    return request.headers['content-type']?.startsWith('application/x-www-form-urlencoded') && form.get('username')==='operator' && form.get('password')===configuredPassword
       ? send(200,{access_token:currentAccessToken,refresh_token:refreshToken,username:'operator',token_type:'bearer'})
       : send(401,{error_description:'Şifre yanlış'});
   }
@@ -64,18 +86,84 @@ const fixture = createServer(async (request,response)=>{
     if(!refreshAllowed || request.headers['x-refresh-token'] !== refreshToken) return send(401,{detail:'Refresh token geçersiz'});
     return send(200,{access_token:currentAccessToken,token_type:'bearer'});
   }
+  if(path === '/auth/logout') return request.headers['x-refresh-token'] === refreshToken ? ok(null) : send(401,{detail:'Oturum geçersiz'});
   if(!allowToken || request.headers.authorization !== 'Bearer '+currentAccessToken) return send(401,{detail:'Oturum geçersiz'});
   if(denyPermission) return send(403,{detail:'Yetkiniz yok'});
-  if(path === '/auth/users/me') return send(200,{username:'operator',full_name:'Test Operatörü',email:null,access_token:authToken});
-  if(path === '/inverter/simulations') {
-    if(rotateAfterList) {
-      rotateAfterList = false;
-      currentAccessToken = 'parallel-access-token';
+  if(path === '/auth/users/me') return send(200,{id:1,username:'operator',full_name:'Test Operatörü',email:'test@example.test',role,location_id:locationId,access_token:authToken});
+  if(path === '/auth/sign'){
+    if(role !== 'admin') return send(403,{detail:'Yetkiniz yok'});
+    const values = JSON.parse(body);
+    assert.equal(values.role,'viewer');
+    assert.equal(values.ilce,'Çankaya');
+    return send(201,{username:values.username,message:'Hesap oluşturuldu.'});
+  }
+  if(path === '/auth/update/location'){
+    assert.equal(JSON.parse(body).il,'Ankara');
+    locationId = 7;
+    return send(200,{success:true,new_location:'Ankara',new_location_id:locationId});
+  }
+  if(path === '/auth/reset/password'){
+    const values = JSON.parse(body);
+    if(values.past_password !== configuredPassword) return send(403,{detail:'Mevcut parolanızı kontrol edin.'});
+    assert.equal(values.new_password,values.new_password_2);
+    configuredPassword = values.new_password;
+    return send(200,{success:true,message:'Parola değiştirildi.'});
+  }
+  if(path === '/health/ready') return send(503,{status:'degraded',checks:{postgres:'ok',redis:'unavailable'}});
+  if(path === '/visual_crossing' || path === '/visual_crossing/weather/full' || path === '/visual_crossing/past/data'){
+    assert.equal(request.method,'GET');
+    return ok(weather);
+  }
+  if(path === '/visual_crossing/controle/past/data') return ok({eksik_tarihler:[],eksik_saatler:[{tarih:'2026-04-02',saatler:['04:00']}]});
+  if(path === '/epias/PTF' || path === '/epias/KPTF') {
+    assert.equal(request.method,'POST');
+    return ok({items:[{date:'2026-04-02T00:00:00+03:00',hour:'00:00',price:500,marketTradePrice:450}]});
+  }
+  if(path === '/epias/token') return ok('test-only-epias-ticket');
+  if(path.startsWith('/epias/PTF/Summary/')) return send(200,{count:1,min_price:500,average_price:500,max_price:500});
+  if(path.startsWith('/epias/PTF/')){
+    assert.match(decodeURIComponent(path),/2026-04-02T00:00:00\+03:00/);
+    return ok({items:[{measurement_time:'2026-04-02T00:00:00+03:00',price:url.searchParams.has('cursor') ? 400 : 500,hour:'00:00'}],
+      next_cursor:url.searchParams.has('cursor') ? null : '2026-04-02T00:00:00+03:00'});
+  }
+  if(path === '/inverter/weather-readiness'){
+    const date = url.searchParams.get('simulation_date');
+    return send(200,{simulation_date:date,location_id:locationId,available_hours:date === '2026-04-02' ? 24 : 23,missing_hours:date === '2026-04-02' ? [] : ['00:00']});
+  }
+  if(path === '/inverter/sessions'){
+    return request.method === 'POST' ? send(201,{simulation_id:sessionId,status:sessionStatus}) : send(200,{sessions:[session()]});
+  }
+  if(path === '/inverter/sessions/' + sessionId) return send(200,session());
+  if(path.startsWith('/inverter/sessions/' + sessionId + '/')){
+    const op = path.slice(('/inverter/sessions/' + sessionId + '/').length);
+    switch(op){
+      case 'data': return send(200,{status:sessionStatus,current_time:stepped ? '2026-04-02T11:00:00' : null,data:{
+        inverter_1:{status:hasFault ? 'fault' : 'running',dc_power_kw:300,ac_power_kw:290,reactive_power_kvar:0,energy_kwh:290},
+      }});
+      case 'start': sessionStatus = 'running'; return ok(null);
+      case 'step':
+        assert.equal(JSON.parse(body).saat_kac,'11:00:00');
+        stepped = true;
+        return ok({simulation:{current_time:'2026-04-02T11:00:00'},total:{active_power_kw:300,reactive_power_kvar:0},
+          transformer:{output_power_kw:292,loss_kw:8},curtailment:{curtailed_power_kw:15,curtailed_energy_kwh:15}});
+      case 'fault': hasFault = true; return ok(null);
+      case 'fault/reset/inverter_1': hasFault = false; return ok(null);
+      case 'reset': sessionStatus = 'created'; stepped = false; return ok(null);
+      default: return send(404,{detail:'Bilinmeyen oturum işlemi'});
     }
-    return ok({count:2,simulations:rows});
+  }
+  if(path === '/inverter/simulations') {
+    const search = url.searchParams.get('search');
+    const limit = Number(url.searchParams.get('limit') ?? rows.length);
+    const simulations = rows.filter(row => !search || String(row.id).includes(search)).slice(0,limit);
+    return ok({count:simulations.length,simulations,next_offset:null});
   }
   if(path === '/inverter/simulations/compare') {
     if(url.searchParams.get('simulation_id_1')!=='1' || url.searchParams.get('simulation_id_2')!=='2') return send(422,{detail:'Beklenmeyen senaryo'});
+    if(rotateAfterComparison) {
+      rotateAfterComparison = false;
+      currentAccessToken = 'parallel-access-token';
+    }
     return ok({scenario_1:{id:1},scenario_2:{id:2},comparison:{grid_energy_difference_kwh:1,grid_energy_change_percent:.01,same_weather_date:false}});
   }
   if(path === '/inverter/daily'){
@@ -106,6 +194,7 @@ try {
   assert.ok(ready,'Production server failed to start');
   browser = await puppeteer.launch({executablePath:chrome,headless:true});
   const page = await browser.newPage();
+  await page.setViewport({width:1440,height:850});
   const errors = [];
   let browserSentBearer = false;
   page.on('request',request=>{
@@ -121,6 +210,15 @@ try {
     }
   };
   const go = route=>page.goto(origin+route);
+  const setValue = (name,value) => page.$eval('[name="'+name+'"]',(input,next)=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,next);
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+  },value);
+  const click = async label => {
+    const button = await page.waitForFunction(text=>Array.from(document.querySelectorAll('button')).find(button=>button.matches(':enabled') && button.innerText.trim()===text),{},label);
+    await button.asElement().click();
+  };
   const post = (path,body)=>page.evaluate(async (path,body)=>{
     const response=await fetch('/api/'+path,{method:'POST',body});
     return {status:response.status,body:await response.json()};
@@ -178,25 +276,31 @@ try {
   for(const width of [375,768,1440]){
     await page.setViewport({width,height:850});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+    if(width === 375){
+      await page.click('button[aria-label="Menüyü aç"]');
+      await contains('Adımlı simülasyon');
+      await page.click('button[aria-label="Menüyü kapat"]');
+    }
     if(process.env.CAPTURE_UI){
       mkdirSync('.qa',{recursive:true});
       await delay(600);
       await page.screenshot({path:'.qa/dashboard-'+width+'.png',fullPage:true});
     }
   }
-  const beforeParallel = refreshCount;
-  rotateAfterList = true;
   await page.click('nav a[href="/gecmis"]');
   await contains('8.001');
-  assert.equal(refreshCount,beforeParallel+1,'Parallel failures must share a renewal');
   await page.type('.search input','1');
+  await click('Filtrele');
   await page.waitForFunction(()=>document.querySelectorAll('tbody tr').length===1);
   await go('/karsilastir');
   await page.waitForSelector('[name=a]');
   await page.select('[name=a]','1');
   await page.select('[name=b]','2');
+  const beforeParallel = refreshCount;
+  rotateAfterComparison = true;
   await page.click('form button');
   await contains('Senaryo özeti');
+  assert.equal(refreshCount,beforeParallel+1,'Parallel failures must share a renewal');
   await contains('Simülasyon tarihleri farklı.');
   await go('/yeni');
   await page.waitForSelector('[name=inverter_count]');
@@ -211,12 +315,13 @@ try {
   await page.keyboard.press('A');
   await page.keyboard.up('Control');
   await page.keyboard.type('3');
-  await page.$eval('[name=simulation_date]',input=>{input.value='2026-04-03';});
-  await page.click('form button');
-  await contains('24 saatlik veri eksik.');
+  await setValue('simulation_date','2026-04-03');
+  await contains('23/24 saat hazır');
+  assert.ok(await page.$eval('.form-footer button',button=>button.disabled));
+  await setValue('simulation_date','2026-04-02');
+  await contains('24/24 saat hazır');
   // Renew and retry a POST without creating duplicate simulation records.
   currentAccessToken = 'post-renewed-access-token';
-  await page.$eval('[name=simulation_date]',input=>{input.value='2026-04-02';});
   await page.click('form button');
   await contains('Kullanılabilir ve kısılan güç');
   assert.equal(new URL(page.url()).pathname,'/sonuclar/2');
@@ -229,6 +334,120 @@ try {
     await page.waitForSelector('.simulation-form');
     await page.screenshot({path:'.qa/new-simulation.png',fullPage:true});
   }
+  await go('/hava');
+  await click('Tahmini al ve kaydet');
+  await contains('Hava kayıtları');
+  assert.equal(await page.$eval('tbody tr',row=>row.cells[0].innerText),'11:00');
+  await go('/hava?islem=kontrol');
+  await page.waitForSelector('[name=start]');
+  await setValue('start','2026-04-02');
+  await click('Kayıtları kontrol et');
+  await contains('04:00');
+  await go('/hava?islem=gecmis');
+  await page.waitForSelector('[name=start]');
+  await setValue('start','2026-04-02');
+  await setValue('end','2026-04-02');
+  await click('Eksik veriyi al');
+  await contains('Son alınan gün');
+  await go('/servisler');
+  await contains('Kısıtlı çalışıyor');
+  await go('/oturumlar');
+  await click('Oturumu oluştur');
+  await contains('Oturum bilgisi');
+  await click('Oturumu başlat');
+  await page.waitForSelector('[name=date]');
+  await setValue('date','2026-04-02');
+  await click('Adımı çalıştır');
+  await contains('Simülasyon saati ilerletildi.');
+  await page.waitForSelector('[name=reason]:enabled');
+  await page.type('[name=reason]','Test arızası');
+  await click('Arıza uygula');
+  await click('Arızayı temizle');
+  await contains('İnvertör arızası temizlendi.');
+  await click('Oturumu sıfırla');
+  await click('Sıfırlamayı onayla');
+  await contains('Oturum sıfırlandı.');
+
+  await go('/hesap');
+  await page.waitForSelector('[name=il]');
+  assert.equal(await page.$('a[href="/hesap?islem=yeni"]'),null);
+  await page.type('[name=il]','Ankara');
+  await page.type('[name=ilce]','Çankaya');
+  await click('Konumu kaydet');
+  await contains('#7');
+
+  role = 'viewer';
+  await go('/yeni');
+  await contains('Bu sayfaya erişiminiz yok');
+  assert.equal(await page.$('nav a[href="/piyasa"]'),null);
+  await go('/hesap?islem=yeni');
+  await contains('Yeni hesap oluşturmak için yönetici yetkisi gerekir.');
+  assert.equal(await page.$('[name=full_name]'),null);
+
+  role = 'admin';
+  await go('/hesap?islem=yeni');
+  await page.waitForSelector('[name=full_name]');
+  await page.type('[name=full_name]','Test Hesabı');
+  await page.type('[name=username]','new-viewer');
+  await page.type('[name=email]','viewer@example.test');
+  await page.type('[name=il]','Ankara');
+  await page.type('[name=ilce]','Çankaya');
+  await page.type('[name=password]','test-password-new!');
+  await click('Hesabı oluştur');
+  await contains('new-viewer hesabı oluşturuldu.');
+
+  await go('/hava?islem=ayrinti');
+  await click('Ayrıntılı veriyi getir');
+  await contains('Hava kayıtları');
+  await go('/piyasa');
+  await page.waitForSelector('[name=start]');
+  await setValue('start','2026-04-02T00:00');
+  await setValue('end','2026-04-02T23:00');
+  await click('PTF al ve kaydet');
+  await contains('Aktarılan PTF kayıtları');
+  await go('/piyasa?islem=gecmis');
+  await page.waitForSelector('[name=start]');
+  await setValue('start','2026-04-02T00:00');
+  await setValue('end','2026-04-02T23:00');
+  await click('Kayıtları getir');
+  await contains('Sayfa 1');
+  await click('Sonraki sayfa');
+  await contains('Sayfa 2');
+  await click('Önceki sayfa');
+  await contains('Sayfa 1');
+  if(process.env.CAPTURE_UI) await page.screenshot({path:'.qa/market.png',fullPage:true});
+  await go('/piyasa?islem=ozet');
+  await page.waitForSelector('[name=date]');
+  await setValue('date','2026-04-02');
+  await click('Özeti getir');
+  await contains('500 TL/MWh');
+  await go('/piyasa?islem=kptf');
+  await page.waitForSelector('[name=date]');
+  await setValue('date','2026-04-02');
+  await click('KPTF getir');
+  await contains('KPTF kayıtları');
+  await go('/piyasa?islem=tgt');
+  await page.waitForSelector('[name=username]');
+  await page.type('[name=username]','test-epias');
+  await page.type('[name=password]','test-epias-only');
+  await click('Erişim bileti al');
+  await click('Bileti göster');
+  await contains('test-only-epias-ticket');
+
+  await go('/hesap?islem=parola');
+  await page.waitForSelector('[name=past_password]');
+  if(process.env.CAPTURE_UI) await page.screenshot({path:'.qa/account.png',fullPage:true});
+  await page.type('[name=past_password]','test-only');
+  await page.type('[name=new_password]','changed-password!');
+  await page.type('[name=new_password_2]','changed-password!');
+  await click('Parolayı güncelle');
+  await contains('Parola değiştirildi. Yeni parolanızla giriş yapın.');
+  assert.ok(!(await browser.defaultBrowserContext().cookies()).some(item=>item.name==='ges_refresh'));
+  role = 'operator';
+  await page.type('[name=username]','operator');
+  await page.type('[name=password]',configuredPassword);
+  await Promise.all([page.waitForNavigation(),page.click('.login-form .primary')]);
+  await contains('8.002');
   await page.click('button[aria-label="Çıkış yap"]');
   await page.waitForSelector('.login-form');
   assert.ok(!(await browser.defaultBrowserContext().cookies()).some(item=>item.name==='ges_refresh'));
@@ -237,19 +456,31 @@ try {
   const login = await post('session/login','username=operator&password=test-only');
   // The login route requires a form content type, so log in again through the UI.
   assert.notEqual(login.status,200);
-  await page.type('[name=username]','operator');
-  await page.type('[name=password]','test-only');
-  await Promise.all([page.waitForNavigation(),page.click('.login-form .primary')]);
-  await contains('8.002');
+  await page.click('.login-account-link a[href="/giris?islem=yeni-hesap"]');
+  await page.waitForSelector('.register-form');
+  await page.type('[name=full_name]','Test Kayıt');
+  await page.type('[name=username]','registered-viewer');
+  await page.type('[name=email]','viewer-register@example.test');
+  await page.type('[name=password]','fixture-signup-password!');
+  await page.type('[name=confirm_password]','fixture-signup-password!');
+  await click('Hesap oluştur');
+  await contains('Hesabınız oluşturuldu. Giriş yapabilirsiniz.');
+  assert.equal(publicAccount.username,'registered-viewer');
+  assert.ok(!(await browser.defaultBrowserContext().cookies()).some(item=>item.name==='ges_refresh'));
+  await page.type('[name=username]',publicAccount.username);
+  await page.type('[name=password]',publicAccount.password);
+  await click('Giriş yap');
+  await contains('Görüntüleyici');
+  assert.equal(await page.$('nav a[href="/yeni"]'),null);
   allowToken = false;
   refreshAllowed = false;
-  await page.click('nav a[href="/gecmis"]');
+  await go('/hesap');
   await page.waitForSelector('.login-form');
   const session = (await browser.defaultBrowserContext().cookies()).find(item=>item.name==='ges_session');
   assert.equal(session,undefined);
   assert.ok(!(await browser.defaultBrowserContext().cookies()).some(item=>item.name==='ges_refresh'));
   assert.deepEqual(errors,[]);
-  console.log('Smoke passed: memory-only access token, Bearer headers, HttpOnly refresh cookie, automatic renewal, reload recovery, temporary outage/retry, 403, POST retry without duplicate saves, logout, invalid refresh.');
+  console.log('Smoke passed: session renewal, daily readiness, public registration, account and roles, weather, market, service health and inverter sessions.');
 } finally {
   await browser?.close();
   app.kill();

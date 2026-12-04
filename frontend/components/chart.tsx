@@ -7,7 +7,7 @@ import {CanvasRenderer} from 'echarts/renderers';
 
 registerComponents([LineChart,AriaComponent,GridComponent,LegendComponent,TooltipComponent,CanvasRenderer]);
 
-export type Series = {name:string;values:(number|null)[];tone:'amber'|'green'|'red'|'blue'};
+export type Series = {name:string;values:(number|null)[];tone:'amber'|'green'|'red'|'blue'|'muted';points?:boolean};
 export function Chart({title,unit,hours,series,description}:{title:string;unit:string;hours:string[];series:Series[];description?:string}) {
   const node = useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -25,8 +25,8 @@ export function Chart({title,unit,hours,series,description}:{title:string;unit:s
       tooltip:{trigger:'axis',confine:true,backgroundColor:token('surface'),borderColor:token('border'),textStyle:{color:token('ink')},valueFormatter:(value:unknown)=>typeof value==='number'?value.toLocaleString('tr-TR')+' '+unit:'—'},
       legend:{show:series.length>1,textStyle:{color:token('muted')},top:0,type:'scroll'},
       xAxis:{type:'category',boundaryGap:false,data:hours,axisTick:{show:false},axisLabel:{color:token('muted'),hideOverlap:true},axisLine:{lineStyle:{color:token('border')}}},
-      yAxis:{type:'value',name:unit,nameTextStyle:{color:token('muted')},axisLabel:{color:token('muted'),formatter:(value:number)=>value.toLocaleString('tr-TR')},splitLine:{lineStyle:{color:token('border'),type:'dashed'}}},
-      series:series.map((line,index)=>({name:line.name,type:'line',data:line.values,showSymbol:false,symbolSize:6,lineStyle:{width:2.5,type:index?'dashed':'solid'},areaStyle:index===0?{opacity:.07}:undefined})),
+      yAxis:{type:'value',name:unit,nameTextStyle:{color:token('muted')},axisLabel:{color:token('muted'),formatter:(value:number)=>value.toLocaleString('tr-TR')},splitLine:{lineStyle:{color:token('border'),type:'solid'}}},
+      series:series.map((line,index)=>({name:line.name,type:'line',data:line.values,showSymbol:!!line.points,symbolSize:8,lineStyle:{width:line.points?0:2,type:line.tone==='muted'?'dotted':index?'dashed':'solid'},areaStyle:index===0?{opacity:.05}:undefined})),
     });
     const observer = new ResizeObserver(()=>chart.resize());
     observer.observe(element);

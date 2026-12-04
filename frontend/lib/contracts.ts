@@ -7,11 +7,15 @@ export const daily = z.object({
   inverter_dc_rated_kw: z.number().positive(),
   ekk_active_power_limit_kw: z.number().nonnegative(),
 });
-export type Profile = {username:string; full_name:string|null; email:string|null};
+export type Role = 'admin' | 'operator' | 'viewer';
+export type Profile = {id:number; username:string; full_name:string|null; email:string|null; role:Role; location_id:number|null};
+export const roleLabels: Record<Role,string> = {admin:'Yönetici', operator:'Operatör', viewer:'Görüntüleyici'};
+export type Readiness = {simulation_date:string; location_id:number; available_hours:number; missing_hours:string[]};
+export type ApiResult<T> = {success:boolean; data:T; message?:string};
 export type Summary = {
   id:number; simulation_date:string; created_at:string; inverter_count:number;
   processed_hours:number; total_inverter_energy_kwh:number; total_grid_energy_kwh:number;
-  total_transformer_loss_kwh:number;
+  total_transformer_loss_kwh:number; ekk_active_power_limit_kw?:number|null; total_curtailed_energy_kwh?:number|null;
 };
 export type Hour = {
   hour:string; inverter_power_kw:number; grid_power_kw:number; irradiance_w_m2:number;

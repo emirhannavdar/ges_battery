@@ -3,7 +3,7 @@
 let accessToken:string|null = null;
 let refreshPromise:Promise<void>|null = null;
 let sessionGeneration = 0;
-const publicPaths = new Set(['session/login','session/logout','session/refresh']);
+const publicPaths = new Set(['session/login','session/logout','session/refresh','session/register']);
 
 function clearAccessToken() {
   sessionGeneration++;
@@ -40,6 +40,18 @@ async function refreshAccessToken() {
   } finally {
     if(refreshPromise === pending) refreshPromise = null;
   }
+}
+
+export class ApiError extends Error {
+  constructor(message:string, public readonly status:number, public readonly body:unknown) {
+    super(message);
+  }
+}
+
+export function post<T>(path:string, values?:object) {
+  return api<T>(path, values === undefined ? {method:'POST'} : {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(values),
+  });
 }
 
 export async function api<T>(path:string, init?:RequestInit):Promise<T> {
@@ -82,5 +94,5 @@ export async function api<T>(path:string, init?:RequestInit):Promise<T> {
     : typeof detail === 'object' && detail
       ? [detail.message,detail.missing_hours?.join(', ')].filter(Boolean).join(' ')
       : detail;
-  throw new Error(message || (response.status===403?'Bu işlem için yetkiniz yok.':'İşlem tamamlanamadı.'));
+  throw new ApiError(message || (response.status===403?'Bu işlem için yetkiniz yok.':'İşlem tamamlanamadı.'), response.status, body);
 }

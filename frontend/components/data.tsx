@@ -5,8 +5,14 @@ import {api} from '@/lib/client';
 import {type Detail,type Envelope,type Summary,type Hour} from '@/lib/contracts';
 import {NewLink} from './shell';
 
+export function simulationPage(params?:URLSearchParams) {
+  return api<Envelope<{count:number;simulations:Summary[];next_offset:number|null}>>(
+    'inverter/simulations' + (params ? '?' + params : ''),
+  ).then(result => result.data);
+}
+
 export function list() {
-  return api<Envelope<{count:number;simulations:Summary[]}>>('inverter/simulations').then(result=>result.data.simulations);
+  return simulationPage().then(result => result.simulations);
 }
 export async function detail(id:number|string) {
   const {data} = await api<Envelope<Detail>>('inverter/simulations/' + id);

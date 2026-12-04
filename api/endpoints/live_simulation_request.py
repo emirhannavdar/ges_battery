@@ -1,5 +1,7 @@
+from datetime import UTC, datetime, time, timedelta
 from typing import Annotated
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field
@@ -9,7 +11,9 @@ from sqlalchemy.orm import Session
 from auth.auth import User
 from auth.roles import operator_require_roles
 from database.database import get_db
+from database.weather_db import get_current_weather_summary
 from simulation.live_simulation import create_live_session
+from simulation.live_tcp import SimulatorUnavailable, load_snapshot, read_simulator
 
 live_router = APIRouter(prefix="/inverter/live", tags=["Live Simulation"])
 
@@ -109,3 +113,75 @@ def get_live_readings(
         readings.reverse()
 
     return {"session": dict(session), "readings": readings}
+
+@live_router.get("/overview")
+def get_live_overview(user: Operator, db: Database):
+    zone = ZoneInfo("Europe/Istanbul")
+    now = datetime.now(UTC)
+    today = now.astimezone(zone).date()
+    yesterday = today - timedelta(days=1)
+    days = {
+        day: {"date": day.isoformat(), "points": [], "inverter_kwh": None}
+        for day in (yesterday, today)
+    }
+
+    if user.location_id is None:
+        return {
+            "connected": False,
+            "active": False,
+            "latest": None,
+            "site": None,
+            "weather": None,
+            "today": days[today],
+            "yesterday": days[yesterday],
+        }
+
+    try:
+        snapshot = read_simulator(user.id, user.location_id)
+        connected = True
+    except SimulatorUnavailable:
+        connected = False
+        snapshot = load_snapshot(db, user.id, user.location_id)
+
+    rows = db.execute(
+        text("""
+            SELECT DISTINCT ON (r.minute_at)
+                r.minute_at, r.reading
+            FROM public.live_simulation_readings AS r
+            JOIN public.live_simulation_sessions AS s ON s.id = r.session_id
+            WHERE s.user_id = :user_id
+              AND s.location_id = :location_id
+              AND r.minute_at >= :start
+              AND r.minute_at <= :now
+            ORDER BY r.minute_at, s.started_at DESC, s.id DESC
+        """),
+        {
+            "user_id": user.id,
+            "location_id": user.location_id,
+            "start": datetime.combine(yesterday, time.min, tzinfo=zone),
+            "now": now,
+        },
+    ).mappings()
+
+    grid_totals = dict.fromkeys(days, 0.0)
+    inverter_totals = dict.fromkeys(days, 0.0)
+    for row in rows:
+        moment = row["minute_at"].astimezone(zone)
+        day = moment.date()
+        reading = row["reading"]
+        hours = reading["simulation"]["dt_seconds"] / 3600
+        grid_totals[day] += reading["transformer"]["output_power_kw"] * hours
+        inverter_totals[day] += reading["total"]["active_power_kw"] * hours
+        days[day]["inverter_kwh"] = round(inverter_totals[day], 4)
+        days[day]["points"].append({
+            "minute": moment.hour * 60 + moment.minute,
+            "kwh": round(grid_totals[day], 4),
+        })
+
+    return {
+        "connected": connected,
+        **snapshot,
+        "weather": get_current_weather_summary(db, user.location_id, now),
+        "today": days[today],
+        "yesterday": days[yesterday],
+    }

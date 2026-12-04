@@ -3,6 +3,14 @@ from dataclasses import asdict, dataclass
 from enum import Enum
 from math import sqrt, isfinite
 
+from pvlib.inverter import pvwatts
+from pvlib.pvsystem import pvwatts_dc
+
+
+PVWATTS_NOMINAL_EFFICIENCY = 0.98
+PVWATTS_TEMPERATURE_COEFFICIENT = -0.004
+PVWATTS_DC_LOSS_FRACTION = 0.14
+
 
 class InverterStatus(str, Enum):
     OFF = "off"
@@ -113,10 +121,67 @@ class Inverter:
 
         self.active_power_setpoint_kw = kw
 
+    def _pvwatts_ac(self, dc_kw: float) -> float:
+        return float(pvwatts(
+            pdc=dc_kw,
+            pdc0=self.config.ac_rated_kw / PVWATTS_NOMINAL_EFFICIENCY,
+            eta_inv_nom=PVWATTS_NOMINAL_EFFICIENCY,
+        ))
+
+    def _power_potential(
+        self,
+        irradiance_w_m2: float,
+        cell_temperature_c: float,
+        use_pvwatts: bool,
+    ) -> tuple[float, float]:
+        coefficient = (
+            PVWATTS_TEMPERATURE_COEFFICIENT if use_pvwatts
+            else self.config.temperature_coefficient_per_c
+        )
+        self.temperature_factor = max(
+            0.0, 1 + coefficient * (cell_temperature_c - 25.0)
+        )
+
+        if not use_pvwatts:
+            dc_kw = (
+                self.config.dc_rated_kw * irradiance_w_m2 / 1000.0
+                * self.temperature_factor
+            )
+            return dc_kw, dc_kw * self.config.efficiency
+
+        array_dc_w = pvwatts_dc(
+            effective_irradiance=irradiance_w_m2,
+            temp_cell=cell_temperature_c,
+            pdc0=self.config.dc_rated_kw * 1000.0,
+            gamma_pdc=coefficient,
+        )
+        dc_available_kw = max(
+            0.0, float(array_dc_w) * (1 - PVWATTS_DC_LOSS_FRACTION) / 1000.0,
+        )
+        dc_input_limit_kw = self.config.ac_rated_kw / PVWATTS_NOMINAL_EFFICIENCY
+        dc_kw = min(dc_available_kw, dc_input_limit_kw)
+        return dc_kw, self._pvwatts_ac(dc_kw)
+
+    def _pvwatts_dc_used(self, dc_upper_kw: float, ac_kw: float) -> float:
+        if ac_kw <= 0.0:
+            return 0.0
+
+        low, high = 0.0, dc_upper_kw
+        for _ in range(36):
+            candidate = (low + high) / 2
+            if self._pvwatts_ac(candidate) < ac_kw:
+                low = candidate
+            else:
+                high = candidate
+
+        return high
+
     def calculate_available_power(
             self,
             irradiance_w_m2: float,
-            cell_temperature_c: float
+            cell_temperature_c: float,
+            *,
+            use_pvwatts: bool = False,
     ) -> float:
 
         # 1. Giriş değerlerini doğrula
@@ -140,19 +205,8 @@ class Inverter:
         if irradiance_w_m2 < self.config.minimum_irradiance_w_m2:
             return 0.0
 
-        # 4. Sıcaklık etkisi
-        self.temperature_factor = max(           # temperature_factor = max(0.0, 0.79)
-            0.0,
-            1 + self.config.temperature_coefficient_per_c       # -0.0035
-            * (cell_temperature_c - 25.0)
-        )
-
-        # 5. DC üretim gücü
-        self.dc_kw = (
-                self.config.dc_rated_kw     # 1200.0
-                * irradiance_w_m2           # 1000
-                / 1000.0
-                * self.temperature_factor   # 0.965
+        self.dc_kw, ac_potential_kw = self._power_potential(
+            irradiance_w_m2, cell_temperature_c, use_pvwatts
         )
 
         # 6. Reaktif güç nedeniyle oluşan aktif güç sınırı
@@ -168,14 +222,21 @@ class Inverter:
 
         # 7. EKK kısıtlaması olmadan üretilebilecek AC güç
         self.available_kw = min(
-            self.dc_kw * self.config.efficiency,        # 1158 * 0,97
+            ac_potential_kw,
             self.config.ac_rated_kw,                    # 900
             self.max_active_from_kva                    # 1000
         )
 
         return max(0.0, self.available_kw)
 
-    def step(self, irradiance_w_m2: float, cell_temperature_c: float, dt_seconds: float = 1.0) -> InverterReading:
+    def step(
+        self,
+        irradiance_w_m2: float,
+        cell_temperature_c: float,
+        dt_seconds: float = 1.0,
+        *,
+        use_pvwatts: bool = False,
+    ) -> InverterReading:
         for name, value in (("irradiance_w_m2", irradiance_w_m2), ("cell_temperature_c", cell_temperature_c), ("dt_seconds", dt_seconds)):
             if not isfinite(value):
                 raise ValueError(f"{name} must be finite")
@@ -189,16 +250,23 @@ class Inverter:
             self._last_reading = self._zero_reading()
             return self._last_reading
 
-        temperature_factor = max(0.0, 1 + self.config.temperature_coefficient_per_c * (cell_temperature_c - 25.0))
-        dc_kw = self.config.dc_rated_kw * irradiance_w_m2 / 1000.0 * temperature_factor
+        dc_kw, ac_potential_kw = self._power_potential(
+            irradiance_w_m2, cell_temperature_c, use_pvwatts
+        )
         q_kvar = self.reactive_power_setpoint_kvar
         max_active_from_kva = sqrt(max(0.0, self.config.apparent_rated_kva ** 2 - q_kvar ** 2))
         ac_kw = min(
-            dc_kw * self.config.efficiency,
+            ac_potential_kw,
             self.config.ac_rated_kw,
             max_active_from_kva,
             self.active_power_setpoint_kw
         )
+        efficiency = self.config.efficiency
+        if use_pvwatts:
+            if ac_kw < ac_potential_kw or ac_kw == 0.0:
+                dc_kw = self._pvwatts_dc_used(dc_kw, ac_kw)
+            efficiency = ac_kw / dc_kw if dc_kw > 0 else 0.0
+
         apparent_kva = sqrt(ac_kw ** 2 + q_kvar ** 2)
         current_a = apparent_kva * 1000.0 / (sqrt(3.0) * self.config.line_voltage_v)
         pf = ac_kw / apparent_kva if apparent_kva > 0 else 1.0
@@ -210,7 +278,7 @@ class Inverter:
             apparent_power_kva=round(apparent_kva, 3), power_factor=round(pf, 4),
             line_voltage_v=self.config.line_voltage_v,
             line_current_a=round(current_a, 3), frequency_hz=self.config.frequency_hz,
-            efficiency=self.config.efficiency, energy_kwh=round(self.energy_kwh, 4),
+            efficiency=efficiency, energy_kwh=round(self.energy_kwh, 4),
             fault_reason=self.fault_reason,
         )
         return self._last_reading

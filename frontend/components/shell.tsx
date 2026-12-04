@@ -22,7 +22,7 @@ const accountLinks = [
   ['/hesap', 'Hesap ayarları', Settings],
   ['/servisler', 'Servis durumu', Activity],
 ] as const;
-const overview = ['/', 'Genel bakış', LayoutDashboard] as const;
+const overview = ['/', 'Canlı üretim', LayoutDashboard] as const;
 
 export function Shell({user,children}:{user:Profile;children:React.ReactNode}) {
   const path = usePathname();
@@ -38,7 +38,7 @@ export function Shell({user,children}:{user:Profile;children:React.ReactNode}) {
     {label:'Veri kaynakları', items:canOperate ? dataLinks : []},
     {label:'Çalışma alanı', items:accountLinks},
   ];
-  const current = groups.flatMap(group => [...group.items]).find(([href]) => href === path)?.[1];
+  const current = path === '/gunluk-ozet' ? 'Günlük üretim' : groups.flatMap(group => [...group.items]).find(([href]) => href === path)?.[1];
   async function logout() {
     setBusy(true);
     setError('');

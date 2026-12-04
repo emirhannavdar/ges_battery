@@ -1,13 +1,14 @@
 import json
-
+import os
 from uuid import UUID, uuid4
 from sqlalchemy import text
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from sqlalchemy.orm import Session
-from database.weather_db import get_hourly_weather_pair
+from database.weather_db import get_hourly_weather_window
 from simulation.live_weather import build_minute_weather
 from simulation.simulation_manager import SimulationManager
-
+from database.database import get_lat_and_long
+from simulation.solar_geometry import calculate_poa
 
 class LiveWeatherUnavailable(Exception):
     pass
@@ -32,20 +33,35 @@ def advance_live_minute(
         if minute_at <= last_minute:
             return None
 
-    hourly_weather = get_hourly_weather_pair(db, location_id, minute_at)
-    if hourly_weather is None:
-        raise LiveWeatherUnavailable(
-            "Bu dakika için gereken iki saatlik hava kaydı bulunamadı."
-        )
+    previous, current, following = get_hourly_weather_window(
+        db, location_id, minute_at
+    )
+    if current is None:
+        raise LiveWeatherUnavailable("Bu dakikanın saatlik hava kaydı bulunamadı.")
 
     try:
         weather = build_minute_weather(
-            *hourly_weather,
+            previous,
+            current,
+            following,
             location_id=location_id,
             minute_at=minute_at,
         )
     except ValueError as exc:
         raise LiveWeatherUnavailable(str(exc)) from exc
+
+    coordinates = get_lat_and_long(db, location_id)
+    if coordinates is None:
+        raise LiveWeatherUnavailable("Sahanın enlem ve boylamı bulunamadı.")
+
+    poa = calculate_poa(
+        weather["irradiance"],
+        at=minute_at + timedelta(seconds=30),
+        latitude=float(coordinates["enlem"]),
+        longitude=float(coordinates["boylam"]),
+        tilt=float(os.getenv("LIVE_PANEL_TILT_DEG", "30")),
+        azimuth=float(os.getenv("LIVE_PANEL_AZIMUTH_DEG", "180")),
+    )
 
     return manager.step(
         **weather,
@@ -53,7 +69,20 @@ def advance_live_minute(
         datetime_days=minute_at.date().isoformat(),
         datetime_hours=minute_at.timetz().isoformat(),
         allow_clock_gap=True,
+        panel_irradiance_w_m2=poa,
     )
+
+
+def create_live_manager(inverter_count: int) -> SimulationManager:
+    # The 120 kWp array size is a simulation assumption per 100 kW inverter.
+    manager = SimulationManager(
+        inverter_count=inverter_count,
+        inverter_ac_rated_kw=100,
+        inverter_dc_rated_kw=120,
+        inverter_apparent_rated_kva=110,
+    )
+    manager.start()
+    return manager
 
 
 def create_live_session(
@@ -64,8 +93,7 @@ def create_live_session(
     inverter_count: int,
 ) -> UUID:
     session_id = uuid4()
-    manager = SimulationManager(inverter_count=inverter_count)
-    manager.start()
+    manager = create_live_manager(inverter_count)
 
     db.execute(
         text("""

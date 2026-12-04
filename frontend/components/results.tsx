@@ -17,7 +17,7 @@ export const energy = [
 
 export function Dashboard() {
   const {user} = useProfile();
-  if (user.role === 'viewer') return <>
+  if (user.role !== 'admin' && user.role !== 'operator') return <>
     <header className="page-head"><div><h1>Çalışma alanı</h1><p>Hesabınızı ve servis bağlantılarını görüntüleyin.</p></div></header>
     <section className="panel table-panel"><h2>{user.full_name || user.username}</h2><p>Simülasyon ve veri işlemleri için operatör veya yönetici yetkisi gerekir.</p>
       <div className="table-actions"><Link className="secondary" href="/hesap">Hesap ayarları</Link><Link className="secondary" href="/servisler">Servis durumu</Link></div>

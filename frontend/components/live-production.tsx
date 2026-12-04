@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import {useEffect, useMemo, useState} from 'react';
-import {CircleAlert, CircleCheck, Clock, CloudSun, List, Zap} from 'lucide-react';
+import {ArrowUp, CircleAlert, CircleCheck, Clock, CloudSun, List, Zap} from 'lucide-react';
 import {api, ApiError} from '@/lib/client';
 import {date, number} from '@/lib/contracts';
 import {Chart, type Series} from './chart';
@@ -11,7 +11,7 @@ import {Dashboard} from './results';
 import {useProfile} from './session-gate';
 
 type ProductionDay = {date:string; points:{minute:number; kwh:number}[]; inverter_kwh?:number|null};
-type ProductionSite = {inverter_count:number; inverter_ac_rated_kw:number};
+type ProductionSite = {inverter_count:number; inverter_ac_rated_kw:number; started_at?:string};
 type WeatherSummary = {
   il:string;
   ilce:string;
@@ -23,6 +23,7 @@ type WeatherSummary = {
 
 type InverterTelemetry = {
   status:string|null;
+  fault_reason?:string|null;
   energy_kwh:number|null;
   cell_temperature_c:number|null;
 };
@@ -172,16 +173,44 @@ function Production({locationId}: {locationId:number|null}) {
   </>;
 }
 
-const inverterStatuses: Record<string,{label:string; tone?:string}> = {
-  running:{label:'Üretimde',tone:'green'},
-  standby:{label:'Beklemede'},
-  off:{label:'Kapalı'},
-  fault:{label:'Arızalı',tone:'red'},
+const inverterStatuses: Record<string,string> = {
+  running:'Üretimde',
+  standby:'Beklemede',
+  off:'Kapalı',
 };
 
+function getInverterCardState(
+  ageMinutes:number,
+  hasReading:boolean,
+  telemetry:InverterTelemetry|undefined,
+  active:boolean,
+  connected:boolean,
+  requestFailed:boolean,
+) {
+  const expired = ageMinutes >= 30;
+  if (telemetry?.status === 'fault') {
+    return {tone:'error',label:telemetry.fault_reason?.trim() || 'İnvertör arızası',expired};
+  }
+  if (!active) return {tone:expired ? 'error' : ageMinutes >= 5 ? 'warning' : 'neutral',label:'Oturum durduruldu',expired};
+  if (expired) {
+    return {tone:'error',label:requestFailed ? 'Veri servisine ulaşılamıyor' : 'İletişim hatası',expired};
+  }
+  if (ageMinutes >= 5) return {tone:'warning',label:ageMinutes + ' dakikadır veri yok',expired};
+  if (requestFailed || !connected) return {tone:'neutral',label:'Bağlantı kesildi',expired};
+  if (!hasReading) return {tone:'neutral',label:'İlk ölçüm bekleniyor',expired};
+
+  const label = telemetry?.status ? inverterStatuses[telemetry.status] : undefined;
+  return {tone:'live',label:label ?? 'Ölçüm güncel',expired};
+}
+
 function SiteInverters({site,data,requestFailed}: {site:ProductionSite; data:LiveOverview; requestFailed:boolean}) {
+  const [now,setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()),1000);
+    return () => clearInterval(timer);
+  }, []);
+
   const {latest} = data;
-  const lastReading = requestFailed || !data.connected || !data.active || data.stale;
   const ratedPower = site.inverter_ac_rated_kw;
 
   return <section className="production-inverters" aria-labelledby="production-inverters-heading">
@@ -194,29 +223,37 @@ function SiteInverters({site,data,requestFailed}: {site:ProductionSite; data:Liv
         const id = 'inverter_' + (index + 1);
         const power = latest?.inverters?.[id];
         const telemetry = latest?.inverter_telemetry?.[id];
-        const readingStatus = (telemetry?.status && inverterStatuses[telemetry.status]) || {label:'Ölçüm alındı'};
-        const status = power == null ? {label:'Ölçüm bekleniyor'} : lastReading ? {label:'Son kayıt'} : readingStatus;
+        const measuredAt = power != null ? latest?.minute_at : undefined;
+        const since = measuredAt ?? site.started_at;
+        const ageMinutes = since ? Math.max(0,Math.floor((now - Date.parse(since)) / 60000)) : 0;
+        const state = getInverterCardState(ageMinutes,power != null,telemetry,data.active,data.connected,requestFailed);
+        const shownPower = state.expired ? undefined : power;
+        const energy = state.expired ? undefined : telemetry?.energy_kwh;
+        const temperature = state.expired ? undefined : telemetry?.cell_temperature_c;
 
-        return <li key={id} className="panel production-inverter-card">
+        return <li key={id} className="panel production-inverter-card" data-state={state.tone}>
           <div className="production-inverter-title">
             <Zap size={16} aria-hidden="true"/>
             <h3>İnvertör {index + 1}</h3>
+            {state.tone === 'live' && <ArrowUp size={18} className="production-inverter-indicator" aria-hidden="true"/>}
+            {state.tone === 'warning' && <Clock size={17} className="production-inverter-indicator" aria-hidden="true"/>}
+            {state.tone === 'error' && <CircleAlert size={17} className="production-inverter-indicator" aria-hidden="true"/>}
           </div>
           <div className="production-inverter-output">
             <span>AC çıkışı</span>
-            <strong>{power == null ? '—' : number(power)} <small>kW</small></strong>
+            <strong>{shownPower == null ? '—' : <>{number(shownPower)} <small>kW</small></>}</strong>
           </div>
           <div className="production-inverter-load">
-            <span className={status.tone}>{status.label}</span>
-            {power != null && <meter aria-label="Nominal AC gücüne oran" min={0} max={ratedPower}
-              value={Math.min(power,ratedPower)} className="production-inverter-meter"/>}
+            <span>{state.label}</span>
+            {shownPower != null && <meter aria-label="Nominal AC gücüne oran" min={0} max={ratedPower}
+              value={Math.min(shownPower,ratedPower)} className="production-inverter-meter"/>}
           </div>
           <dl className="production-inverter-meta">
-            <div><dt>Oturum enerjisi</dt><dd>{telemetry?.energy_kwh == null ? '—' : number(telemetry.energy_kwh)} kWh</dd></div>
-            <div><dt>Panel hücresi</dt><dd>{telemetry?.cell_temperature_c == null ? '—' : number(telemetry.cell_temperature_c)} °C</dd></div>
+            <div><dt>Oturum enerjisi</dt><dd>{energy == null ? '—' : number(energy) + ' kWh'}</dd></div>
+            <div><dt>Panel hücresi</dt><dd>{temperature == null ? '—' : number(temperature) + ' °C'}</dd></div>
           </dl>
-          {power != null && latest && <time dateTime={latest.minute_at}>
-            Son ölçüm {localTime.format(new Date(latest.minute_at))}
+          {measuredAt && <time dateTime={measuredAt}>
+            Son ölçüm {localTime.format(new Date(measuredAt))}
           </time>}
         </li>;
       })}

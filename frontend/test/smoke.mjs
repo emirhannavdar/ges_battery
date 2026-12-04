@@ -50,6 +50,8 @@ let managedLocation = {il:'Ankara',ilce:'Çankaya'};
 let sessionStatus = 'created';
 let overviewConnected = true;
 let overviewMinute = 540;
+let overviewOffset = 0;
+let overviewTime = Date.now();
 let hasFault = false;
 let stepped = false;
 const sessionId = '2f3b7b4a-5b20-40bf-a956-5e4bc57c103a';
@@ -195,7 +197,7 @@ const fixture = createServer(async (request,response)=>{
         hour_start:'2026-04-02T06:00:00Z',temperature_c:locationId === 7 ? null : 18.4,
         cloud_cover_pct:locationId === 7 ? null : 35,irradiance_w_m2:locationId === 7 ? null : 422,
       },
-      latest:{minute_at:overviewMinute === 540 ? '2026-04-02T09:00:00+03:00' : '2026-04-02T09:01:00+03:00',
+      latest:{minute_at:new Date(overviewTime - overviewOffset * 60000).toISOString(),
         grid_power_kw:overviewMinute === 540 ? 612.5 : 672.3,
         inverter_power_kw:overviewMinute === 540 ? 618.69 : 679.09,
         inverters:Object.fromEntries(Array.from({length:10},(_,i)=>[
@@ -203,7 +205,7 @@ const fixture = createServer(async (request,response)=>{
         ])),
         inverter_telemetry:{
           inverter_1:{status:'running',energy_kwh:2.159,cell_temperature_c:27.5},
-          inverter_2:{status:'fault',energy_kwh:0,cell_temperature_c:26.5},
+          inverter_2:{status:'fault',fault_reason:'DC giriş arızası',energy_kwh:0,cell_temperature_c:26.5},
         },
       },
       today:{date:'2026-04-02',points:today,inverter_kwh:overviewMinute === 540 ? 10.3115 : 21.6297},
@@ -338,7 +340,8 @@ try {
   assert.equal(await page.$$eval('.production-inverter-card',cards=>cards.length),10);
   const inverterOne = '.production-inverter-card:first-child';
   assert.match(await page.$eval(inverterOne,element=>element.textContent),/İnvertör 1.*61,869 kW.*Üretimde.*2,159 kWh.*27,5 °C/);
-  assert.match(await page.$eval('.production-inverter-card:nth-child(2)',element=>element.textContent),/Arızalı.*0 kWh/);
+  await page.waitForSelector(inverterOne+'[data-state="live"] .lucide-arrow-up');
+  assert.match(await page.$eval('.production-inverter-card:nth-child(2)[data-state="error"]',element=>element.textContent),/DC giriş arızası.*0 kWh/);
   assert.match(await page.$eval('#production-power-heading + dl',element=>element.textContent),/618,69 kW/);
   assert.match(await page.$eval('#production-energy-heading + dl',element=>element.textContent),/10,312 kWh/);
   const weatherSummary = '.production-head .production-weather';
@@ -348,9 +351,22 @@ try {
   assert.match(await page.$eval(inverterOne,element=>element.textContent),/67,909 kW/);
   overviewConnected = false;
   await contains('Simülatöre ulaşılamıyor');
-  assert.match(await page.$eval(inverterOne,element=>element.textContent),/67,909 kW.*Son kayıt/);
+  assert.match(await page.$eval(inverterOne,element=>element.textContent),/67,909 kW.*Bağlantı kesildi/);
   await contains('672,3');
+
+  overviewOffset = 5;
+  await page.waitForSelector(inverterOne+'[data-state="warning"]');
+  assert.match(await page.$eval(inverterOne,element=>element.textContent),/67,909 kW.*5 dakikadır veri yok/);
+  overviewOffset = 30;
+  await page.waitForSelector(inverterOne+'[data-state="error"]');
+  assert.match(await page.$eval(inverterOne,element=>element.textContent),/AC çıkışı—.*İletişim hatası.*Oturum enerjisi—.*Panel hücresi—/);
+  assert.equal(await page.$(inverterOne+' meter'),null);
+  await contains('DC giriş arızası');
+
+  overviewOffset = 0;
+  overviewTime = Date.now();
   overviewConnected = true;
+  await page.waitForSelector(inverterOne+'[data-state="live"]');
   assert.equal(await page.evaluate(()=>Object.values(localStorage).some(value=>value.includes('access-token') || value.includes('smoke-test-token'))),false);
   for(const width of [375,768,1440]){
     await page.setViewport({width,height:850});

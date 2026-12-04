@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from collections.abc import Mapping
 from contextlib import contextmanager
 from socket import create_connection
 from socketserver import StreamRequestHandler, ThreadingTCPServer
@@ -109,6 +110,7 @@ class LiveHandler(StreamRequestHandler):
             with SessionLocal() as db:
                 snapshot = load_snapshot(db, user_id, location_id)
 
+            snapshot["weather_refresh_status"] = self.server.weather_status.get(location_id)
             message = json.dumps(snapshot, allow_nan=False)
             self.wfile.write(message.encode("utf-8") + b"\n")
         except (OSError, ValueError):
@@ -121,11 +123,15 @@ class LiveServer(ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
+    def __init__(self, address: tuple[str, int], weather_status: Mapping[int, str]):
+        self.weather_status = weather_status
+        super().__init__(address, LiveHandler)
+
 
 @contextmanager
-def serve_live_tcp():
+def serve_live_tcp(weather_status: Mapping[int, str] | None = None):
     """Expose the simulator's read-only feed on the local machine."""
-    with LiveServer((HOST, tcp_port()), LiveHandler) as server:
+    with LiveServer((HOST, tcp_port()), weather_status if weather_status is not None else {}) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         logger.info("Canlı simülatör TCP: %s:%s", HOST, server.server_address[1])

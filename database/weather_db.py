@@ -78,7 +78,7 @@ def get_hourly_weather_window(
 
     rows = db.execute(
         text("""
-            SELECT measurement_time, temperature, solar_radiation, cloud_cover
+            SELECT measurement_time, temperature, solar_radiation, cloud_cover, updated_at
             FROM weather_data
             WHERE location_id = :location_id
               AND measurement_time IN (:start, :end, :next_end)
@@ -102,7 +102,8 @@ def get_current_weather_summary(db: Session, location_id: int, now: datetime):
             SELECT l.il, l.ilce,
                 COALESCE(w_start.temperature, w_end.temperature) AS temperature_c,
                 COALESCE(w_start.cloud_cover, w_end.cloud_cover) AS cloud_cover_pct,
-                w_end.solar_radiation AS irradiance_w_m2
+                w_end.solar_radiation AS irradiance_w_m2,
+                GREATEST(w_start.updated_at, w_end.updated_at) AS last_updated_at
             FROM location AS l
             LEFT JOIN weather_data AS w_start
                 ON w_start.location_id = l.id AND w_start.measurement_time = :hour_start

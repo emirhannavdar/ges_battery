@@ -505,6 +505,13 @@ button:disabled svg{color:var(--muted)}
   .production-weather-facts>div:first-child{padding-inline-start:0;border:0}
 }
 .production-status{font-variant-numeric:tabular-nums;display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;padding:12px 16px;color:var(--muted);font-size:.85rem}
+.production-weather-notice{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:12px 16px;background:var(--warning-wash);border-color:var(--warning);color:var(--warning);font-size:.85rem}
+.production-weather-notice[data-tone="missing"]{background:var(--red-wash);border-color:var(--red);color:var(--red)}
+.production-weather-notice svg{flex:none}
+.production-weather-notice strong{font-weight:620}
+.production-weather-notice p{color:var(--ink);margin-top:4px}
+.production-weather-notice time{margin-inline-start:auto;color:var(--ink);font-size:.78rem}
+@media(max-width:640px){.production-weather-notice time{margin-inline-start:0;flex-basis:100%}}
 .production-connection{display:inline-flex;align-items:center;gap:8px;font-weight:600}
 .production-summary{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px}
 .production-metrics h2{font-size:.9rem;padding:12px 16px;border-bottom:1px solid var(--border)}

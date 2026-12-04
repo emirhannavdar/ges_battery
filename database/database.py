@@ -56,6 +56,15 @@ def post_user_new_password(db: Session, user_id: int, old_hash: str, new_hash: s
     db.commit()
     return result.rowcount == 1
 
+def post_update_new_role(db: Session, new_role: str, email: str, username: str):
+    result = db.execute(text("""
+        UPDATE users
+        SET role = :new_role
+        WHERE email = :email AND username = :username    
+    """),{"new_role": new_role, "email": email, "username": username}
+    )
+    db.commit()
+    return result.rowcount == 1
 
 def get_location(db, county: str, district: str):
     result = db.execute(
@@ -108,7 +117,7 @@ def add_location(db, enlem: float, boylam: float, il: str, ilce: str):
 def get_user_by_email(db: Session, email: str):
     result = db.execute(
         text("""
-                SELECT id, username, email
+                SELECT id, username, email, role
                 FROM users
                 WHERE email = :email
             """),

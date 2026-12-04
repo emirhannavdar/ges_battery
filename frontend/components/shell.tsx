@@ -5,7 +5,7 @@ import {usePathname} from 'next/navigation';
 import {Activity, ChevronRight, CloudSun, FlaskConical, GitCompareArrows, History, LayoutDashboard, LogOut, Menu, Plus, Settings, Sun, TrendingUp, X} from 'lucide-react';
 import {useState} from 'react';
 import {api} from '@/lib/client';
-import {roleLabels, type Profile} from '@/lib/contracts';
+import {roleLabel, type Profile} from '@/lib/contracts';
 
 const simulationLinks = [
   ['/yeni', 'Yeni simülasyon', Plus],
@@ -76,7 +76,7 @@ export function Shell({user,children}:{user:Profile;children:React.ReactNode}) {
         <div className="breadcrumbs"><span>Helio</span><ChevronRight size={14}/><strong>{current || (isResult ? 'Simülasyon sonucu' : 'Çalışma alanı')}</strong></div>
         <div className="account">
           <Link href="/hesap" className="account-link"><span className="avatar" aria-hidden="true">{user.username.slice(0,2).toLocaleUpperCase('tr-TR')}</span>
-            <span><strong>{user.full_name || user.username}</strong><small>{roleLabels[user.role]}</small></span></Link>
+            <span><strong>{user.full_name || user.username}</strong><small>{roleLabel(user.role)}</small></span></Link>
           <button type="button" className="icon-button" aria-label="Çıkış yap" title="Çıkış yap" onClick={logout} disabled={busy}><LogOut size={17}/></button>
         </div>
       </header>

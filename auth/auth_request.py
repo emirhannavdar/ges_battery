@@ -25,7 +25,8 @@ from database.database import (
     user_logout,
     get_location,
     add_location,
-    post_user_new_password
+    post_user_new_password,
+    post_update_new_role
 )
 from hash.hash_pass import get_hashed_password, controle_hash_password, password_hash
 from auth.roles import admin_require_roles, viewer_require_roles
@@ -56,6 +57,10 @@ def tr_title(metin: str) -> str:
         sonuc.append(ilk_harf + kalan)
 
     return " ".join(sonuc)
+
+class UpdateUserRole(BaseModel):
+    email: str
+    new_role: str
 
 class ResetPass(BaseModel):
     email: str | None = None
@@ -94,6 +99,7 @@ class SignUpForm(BaseModel):
 class UpLocation(BaseModel):
     il: str
     ilce: str
+    email: str | None = None
 
     @field_validator("il", "ilce")
     @classmethod
@@ -217,6 +223,34 @@ def resetPassword(
 
     return {"success": True, "message": "Parola değiştirildi. Yeniden giriş yapın."}
 
+@auth.post('/update/role')
+def updateRole(
+        raw: UpdateUserRole,
+        user: Annotated[User, Depends(get_current_active_user)],
+        db: Session = Depends(get_db),
+        admin: User = Depends(admin_require_roles()),
+):
+    existing_user = get_user_by_email(db, raw.email)
+
+    if not existing_user:
+        raise ForbiddenError("mail'i kontrol ediniz.")
+
+    if raw.new_role == existing_user["role"]:
+        raise ForbiddenError(f"Kullanıcı zaten {existing_user['role']} rolünde. farklı bir rol gir.")
+
+    new_role = post_update_new_role(db, raw.new_role, existing_user["email"], existing_user["username"])
+
+    if not new_role:
+        raise HTTPException(
+            status_code=409,
+            detail="Yeni rolü db'ye yazarken bir hata oluştu."
+        )
+
+    return {
+        "success": True,
+        "new_role": raw.new_role,
+        "message": f"{existing_user["username"]} kullanıcısının rolü {raw.new_role} ile değiştirildi."
+    }
 
 @auth.post('/refresh-access-token')
 async def refresh_access_token(
@@ -386,6 +420,21 @@ def sign_up(
         "email": raw.email
     }
 
+@auth.get('/admin/users')
+def list_admin_users(
+    admin: Annotated[User, Depends(admin_require_roles())],
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(
+        text("""
+            SELECT email, role
+            FROM users
+            ORDER BY email
+        """)
+    ).mappings().all()
+
+    return {"users": [dict(row) for row in rows]}
+
 @auth.post('/update/location')
 def updateLocation(
         raw: UpLocation,
@@ -393,6 +442,21 @@ def updateLocation(
         active_user: User = Depends(get_current_active_user),
         db: Session = Depends(get_db),
 ):
+    target_user_id = active_user.id
+
+    if raw.email is not None:
+        if active_user.role != "admin":
+            raise ForbiddenError("Başka bir kullanıcının konumunu yalnızca yönetici değiştirebilir.")
+
+        target_user = get_user_by_email(db, raw.email.strip())
+        if target_user is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Kullanıcı bulunamadı."
+            )
+
+        target_user_id = target_user["id"]
+
     locationId = get_location(db=db, county=raw.il, district=raw.ilce)
 
     if locationId is None:
@@ -423,7 +487,7 @@ def updateLocation(
                 SET location_id = :location_id
                 WHERE id = :id
             """
-        ), {"location_id": locationId, "id": active_user.id}
+        ), {"location_id": locationId, "id": target_user_id}
     )
     db.commit()
 

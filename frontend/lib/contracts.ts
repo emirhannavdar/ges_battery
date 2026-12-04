@@ -7,9 +7,9 @@ export const daily = z.object({
   inverter_dc_rated_kw: z.number().positive(),
   ekk_active_power_limit_kw: z.number().nonnegative(),
 });
-export type Role = 'admin' | 'operator' | 'viewer';
-export type Profile = {id:number; username:string; full_name:string|null; email:string|null; role:Role; location_id:number|null};
-export const roleLabels: Record<Role,string> = {admin:'Yönetici', operator:'Operatör', viewer:'Görüntüleyici'};
+export type Profile = {id:number; username:string; full_name:string|null; email:string|null; role:string; location_id:number|null};
+const roleLabels = new Map([['admin','Yönetici'],['operator','Operatör'],['viewer','Görüntüleyici']]);
+export const roleLabel = (role:string) => roleLabels.get(role) ?? role;
 export type Readiness = {simulation_date:string; location_id:number; available_hours:number; missing_hours:string[]};
 export type ApiResult<T> = {success:boolean; data:T; message?:string};
 export type Summary = {

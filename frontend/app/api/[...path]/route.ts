@@ -25,6 +25,31 @@ const paths = {
     /^epias\/(?:PTF|KPTF|token)$/,
   ],
 };
+const adminPaths = {
+  read: new Set(['auth/admin/roles', 'auth/admin/users']),
+  write: new Set(['auth/update/role', 'auth/admin/users/location']),
+};
+type OpenApiSchema = {enum?:unknown[]; $ref?:string; properties?:Record<string,OpenApiSchema>};
+type OpenApiDocument = {
+  components?:{schemas?:Record<string,OpenApiSchema>};
+  paths?:Record<string,{post?:{requestBody?:{content?:Record<string,{schema?:OpenApiSchema}>}}}>;
+};
+
+function resolveSchema(document:OpenApiDocument, schema?:OpenApiSchema) {
+  if (!schema) return undefined;
+  const prefix = '#/components/schemas/';
+  return schema.$ref?.startsWith(prefix)
+    ? document.components?.schemas?.[schema.$ref.slice(prefix.length)]
+    : schema;
+}
+
+function getRoleOptions(document:OpenApiDocument) {
+  const schemas = document.components?.schemas;
+  const values = resolveSchema(document, schemas?.UpdateUserRole?.properties?.new_role)?.enum
+    ?? resolveSchema(document, schemas?.SignUpForm?.properties?.role)?.enum;
+  return Array.isArray(values) ? [...new Set(values.filter((value):value is string => typeof value === 'string' && value.trim() !== ''))] : [];
+}
+
 const jsonWrites = [
   /^auth\//,
   /^inverter\/(?:daily|sessions)$/,
@@ -136,7 +161,9 @@ async function handle(request:NextRequest, context:Context) {
     const weatherTarget = post ? weatherImports.get(path) : undefined;
     const profile = !post && path === 'session/user';
     const registration = post && path === 'session/register';
-    const allowed = registration || profile || weatherTarget || paths[post ? 'write' : 'read'].some(pattern => pattern.test(path));
+    const adminRequest = adminPaths[post ? 'write' : 'read'].has(path);
+    const adminLocation = post && path === 'auth/admin/users/location';
+    const allowed = adminRequest || registration || profile || weatherTarget || paths[post ? 'write' : 'read'].some(pattern => pattern.test(path));
     if (!allowed) return error(404, 'İşlem bulunamadı.');
 
     const authorization = request.headers.get('authorization');
@@ -146,10 +173,37 @@ async function handle(request:NextRequest, context:Context) {
 
     const headers = new Headers();
     if (!registration && authorization) headers.set('Authorization', authorization);
+
+    if (adminRequest) {
+      const identity = await backend('/auth/users/me', {headers});
+      if (!identity.ok) return error(identity.status, 'Yönetici oturumu doğrulanamadı.');
+      const user = await identity.json();
+      if (user.role !== 'admin') return error(403, 'Bu işlem için yönetici yetkisi gerekir.');
+      if (path === 'auth/admin/roles' || adminLocation) {
+        const spec = await backend('/openapi.json');
+        if (!spec.ok) return error(502, 'FastAPI şeması okunamadı.');
+        const document:OpenApiDocument = await spec.json();
+        if (path === 'auth/admin/roles') {
+          const roles = getRoleOptions(document);
+          if (!roles.length) return error(502, 'FastAPI şemasında geçerli rol listesi bulunamadı.');
+          return NextResponse.json({roles}, {headers:{'Cache-Control':'no-store'}});
+        }
+
+        // The older API updates the signed-in account, even if its body contains an extra email.
+        const locationBody = document.paths?.['/auth/update/location']?.post?.requestBody?.content?.['application/json']?.schema;
+        if (!resolveSchema(document, locationBody)?.properties?.email) {
+          return error(501, 'Başka bir kullanıcının konumunu kaydetmek için konum API’sinin hedef e-postayı kabul etmesi gerekir.');
+        }
+      }
+    }
+
     const init: RequestInit = {headers, method: post && !weatherTarget ? 'POST' : 'GET'};
     if (post && !weatherTarget && (registration || jsonWrites.some(pattern => pattern.test(path)))) {
       let body: unknown = await request.json().catch(() => null);
       if (!body || typeof body !== 'object' || Array.isArray(body)) return error(422, 'Geçerli bir form gönderin.');
+      if (adminLocation && (!('email' in body) || typeof body.email !== 'string' || !body.email.trim())) {
+        return error(422, 'Konumu güncellenecek kullanıcının e-postasını seçin.');
+      }
       if (path === 'inverter/daily') {
         const parsed = daily.safeParse(body);
         if (!parsed.success) return error(422, parsed.error.issues.map(issue => issue.message).join(' '));
@@ -160,7 +214,7 @@ async function handle(request:NextRequest, context:Context) {
     }
 
     // Next decodes route segments. Encode each one before constructing the upstream URL.
-    const target = registration ? '/auth/register' : profile ? '/auth/users/me'
+    const target = registration ? '/auth/register' : profile ? '/auth/users/me' : adminLocation ? '/auth/update/location'
       : (weatherTarget || '/' + path.split('/').map(encodeURIComponent).join('/')) + request.nextUrl.search;
     const response = await backend(target, init);
     let body = await response.json().catch(() => null);

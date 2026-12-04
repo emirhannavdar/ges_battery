@@ -5,7 +5,7 @@ import redis
 
 from sqlalchemy import text
 from uuid import UUID
-from typing import Annotated
+from typing import Annotated, Optional
 from fastapi import Depends, APIRouter, HTTPException, Response, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from dotenv import load_dotenv
@@ -15,7 +15,15 @@ from sqlalchemy.orm import Session
 from fastapi.responses import JSONResponse
 from api.errors.exceptions import AuthenticationError, ForbiddenError
 from auth.geocoding import konum_adayları_getir
-from auth.auth import UserInDB, User, get_current_user, auth_client, get_current_active_user, refresh_token_scheme, UserRole
+from auth.auth import (
+    UserInDB,
+    User,
+    get_current_user,
+    auth_client,
+    get_current_active_user,
+    refresh_token_scheme,
+    UserRole
+)
 from database.database import (
     get_db,
     get_user_db,
@@ -26,7 +34,8 @@ from database.database import (
     get_location,
     add_location,
     post_user_new_password,
-    post_update_new_role
+    post_update_new_role,
+    del_user_db
 )
 from hash.hash_pass import get_hashed_password, controle_hash_password, password_hash
 from auth.roles import admin_require_roles, viewer_require_roles
@@ -58,9 +67,18 @@ def tr_title(metin: str) -> str:
 
     return " ".join(sonuc)
 
+class UpUser(BaseModel):
+    username: Optional[str] = None
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+
 class UpdateUserRole(BaseModel):
     email: str
     new_role: str
+
+class DeleteUser(BaseModel):
+    email: str
+    username: str
 
 class ResetPass(BaseModel):
     email: str | None = None
@@ -434,6 +452,29 @@ def list_admin_users(
     ).mappings().all()
 
     return {"users": [dict(row) for row in rows]}
+
+@auth.delete('/user/delete')
+def delUser(
+        raw: DeleteUser,
+        admin: Annotated[User, Depends(admin_require_roles())],
+        current_user: Annotated[User, Depends(get_current_user)],
+        active_user: User = Depends(get_current_active_user),
+        db: Session = Depends(get_db),
+):
+    user = get_user_db(db, raw.username)
+
+    if not user:
+        raise ForbiddenError("Kullanıcı bulunamadı. Kullanıcı adını kontrol et.")
+
+    kullanici_sil = del_user_db(db, user["id"])
+
+    if kullanici_sil == False:
+        raise HTTPException(
+            status_code=403,
+            detail="Kullanıcı silinirken bir hata oluştu."
+        )
+
+    return _RestApi.ok(data=True, message="Kullanıcı başarıyla silindi")
 
 @auth.post('/update/location')
 def updateLocation(

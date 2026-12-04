@@ -11,7 +11,9 @@ class SimulationClock:
         self,
         date_value: str,
         time_value: str,
-        dt_seconds: float
+        dt_seconds: float,
+        *,
+        allow_gap: bool = False
     ) -> datetime:
 
         if dt_seconds <= 0:
@@ -35,7 +37,9 @@ class SimulationClock:
                 seconds=dt_seconds
             )
 
-            if requested_time != expected_time:
+            if requested_time != expected_time and (
+                not allow_gap or requested_time < expected_time
+            ):
                 raise ValueError(
                     f"Beklenen zaman: {expected_time.isoformat()}, "
                     f"gelen zaman: {requested_time.isoformat()}"

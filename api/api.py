@@ -17,6 +17,7 @@ from redis import Redis
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 from api.config.config import Config
+from api.endpoints.live_simulation_request import live_router
 
 setup_logging()         # logları uygulama çalışınca bir kez sertup eder. 1 kere çalıştırmam yeterli
 
@@ -110,6 +111,9 @@ try:
         include_in_schema=True
     )
 
+    app.include_router(
+        live_router
+    )
 
 except requests.exceptions.RequestException as e:
     handle_request_error(

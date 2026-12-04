@@ -2,14 +2,13 @@
 
 import Link from 'next/link';
 import {useEffect, useMemo, useState} from 'react';
-import {ChevronDown, CircleAlert, CircleCheck, Clock, CloudSun, List} from 'lucide-react';
+import {CircleAlert, CircleCheck, Clock, CloudSun, List, Zap} from 'lucide-react';
 import {api, ApiError} from '@/lib/client';
 import {date, number} from '@/lib/contracts';
 import {Chart, type Series} from './chart';
 import {Failure} from './data';
 import {Dashboard} from './results';
 import {useProfile} from './session-gate';
-import {DataTable} from './workspace';
 
 type ProductionDay = {date:string; points:{minute:number; kwh:number}[]; inverter_kwh?:number|null};
 type ProductionSite = {inverter_count:number; inverter_ac_rated_kw:number};
@@ -22,16 +21,23 @@ type WeatherSummary = {
   irradiance_w_m2:number|null;
 };
 
+type InverterTelemetry = {
+  status:string|null;
+  energy_kwh:number|null;
+  cell_temperature_c:number|null;
+};
 type LiveOverview = {
   weather?:WeatherSummary|null;
   site?:ProductionSite|null;
   connected:boolean;
   active:boolean;
+  stale?:boolean;
   latest:{
     minute_at:string;
     grid_power_kw:number;
     inverter_power_kw:number;
     inverters?:Record<string,number>;
+    inverter_telemetry?:Record<string,InverterTelemetry>;
   } | null;
   today:ProductionDay;
   yesterday:ProductionDay;
@@ -146,7 +152,7 @@ function Production({locationId}: {locationId:number|null}) {
         </section>
       </div>
 
-      {data.site && <SiteInverters site={data.site} readings={data.latest?.inverters}/>}
+      {data.site && <SiteInverters site={data.site} data={data} requestFailed={Boolean(error)}/>}
 
       {hasProduction ? <Chart
         title="Şebekeye verilen birikimli enerji"
@@ -166,20 +172,56 @@ function Production({locationId}: {locationId:number|null}) {
   </>;
 }
 
-function SiteInverters({site,readings}: {site:ProductionSite; readings?:Record<string,number>}) {
-  const rows = Object.entries(readings ?? {}).sort(([a],[b]) => a.localeCompare(b,'tr',{numeric:true}))
-    .map(([id, power]) => [id.replace(/^inverter_(\d+)$/, 'İnvertör $1'), power]);
+const inverterStatuses: Record<string,{label:string; tone?:string}> = {
+  running:{label:'Üretimde',tone:'green'},
+  standby:{label:'Beklemede'},
+  off:{label:'Kapalı'},
+  fault:{label:'Arızalı',tone:'red'},
+};
 
-  return <details className="panel production-inverters">
-    <summary>
-      <span><strong>Sahada {site.inverter_count} invertör</strong>
-        <small>{number(site.inverter_ac_rated_kw)} kW AC / cihaz</small>
-      </span>
-      <ChevronDown size={18} aria-hidden="true"/>
-    </summary>
-    <DataTable label="İnvertör başına son AC çıkışı" columns={['İnvertör','Son AC çıkışı (kW)']}
-      rows={rows} empty="Bu oturumda henüz invertör ölçümü yok."/>
-  </details>;
+function SiteInverters({site,data,requestFailed}: {site:ProductionSite; data:LiveOverview; requestFailed:boolean}) {
+  const {latest} = data;
+  const lastReading = requestFailed || !data.connected || !data.active || data.stale;
+  const ratedPower = site.inverter_ac_rated_kw;
+
+  return <section className="production-inverters" aria-labelledby="production-inverters-heading">
+    <header>
+      <h2 id="production-inverters-heading">Saha invertörleri</h2>
+      <p>Sahada {site.inverter_count} invertör, cihaz başına {number(ratedPower)} kW AC</p>
+    </header>
+    <ul className="production-inverter-grid">
+      {Array.from({length:site.inverter_count}, (_,index) => {
+        const id = 'inverter_' + (index + 1);
+        const power = latest?.inverters?.[id];
+        const telemetry = latest?.inverter_telemetry?.[id];
+        const readingStatus = (telemetry?.status && inverterStatuses[telemetry.status]) || {label:'Ölçüm alındı'};
+        const status = power == null ? {label:'Ölçüm bekleniyor'} : lastReading ? {label:'Son kayıt'} : readingStatus;
+
+        return <li key={id} className="panel production-inverter-card">
+          <div className="production-inverter-title">
+            <Zap size={16} aria-hidden="true"/>
+            <h3>İnvertör {index + 1}</h3>
+          </div>
+          <div className="production-inverter-output">
+            <span>AC çıkışı</span>
+            <strong>{power == null ? '—' : number(power)} <small>kW</small></strong>
+          </div>
+          <div className="production-inverter-load">
+            <span className={status.tone}>{status.label}</span>
+            {power != null && <meter aria-label="Nominal AC gücüne oran" min={0} max={ratedPower}
+              value={Math.min(power,ratedPower)} className="production-inverter-meter"/>}
+          </div>
+          <dl className="production-inverter-meta">
+            <div><dt>Oturum enerjisi</dt><dd>{telemetry?.energy_kwh == null ? '—' : number(telemetry.energy_kwh)} kWh</dd></div>
+            <div><dt>Panel hücresi</dt><dd>{telemetry?.cell_temperature_c == null ? '—' : number(telemetry.cell_temperature_c)} °C</dd></div>
+          </dl>
+          {power != null && latest && <time dateTime={latest.minute_at}>
+            Son ölçüm {localTime.format(new Date(latest.minute_at))}
+          </time>}
+        </li>;
+      })}
+    </ul>
+  </section>;
 }
 
 function ProductionWeather({weather,loading}: {weather?:WeatherSummary|null; loading:boolean}) {
@@ -211,6 +253,9 @@ function Connection({data,error}: {data:LiveOverview; error:string}) {
   </span>;
   if (!data.active || !data.latest) return <span className="production-connection" role="status">
     <Clock size={16}/> Veri bekleniyor
+  </span>;
+  if (data.stale) return <span className="production-connection red" role="status">
+    <Clock size={16}/> Yeni ölçüm bekleniyor
   </span>;
   return <span className="production-connection green" role="status">
     <CircleCheck size={16}/> Simülatör bağlı

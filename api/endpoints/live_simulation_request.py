@@ -178,9 +178,11 @@ def get_live_overview(user: Operator, db: Database):
             "kwh": round(grid_totals[day], 4),
         })
 
+    latest = snapshot["latest"]
     return {
         "connected": connected,
         **snapshot,
+        "stale": latest is not None and now - datetime.fromisoformat(latest["minute_at"]) >= timedelta(minutes=2),
         "weather": get_current_weather_summary(db, user.location_id, now),
         "today": days[today],
         "yesterday": days[yesterday],

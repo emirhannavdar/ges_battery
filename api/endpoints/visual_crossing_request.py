@@ -70,14 +70,14 @@ def controlePastData(
 
         sonuc = past_location(db, active_user.location_id, baslangic_tarihi, bitis_tarihi)
 
-        if not sonuc["eksik_tarihler"]:
+        if not sonuc["eksik_saat_sayisi"]:
             return _RestApi.ok(
                 data=sonuc,
                 message="Seçilen aralıkta eksik veri yok."
             )
         return _RestApi.ok(
             data=sonuc,
-            message=f"{sonuc['eksik_tarih_sayisi']} gün için hava verisi bulunamadı."
+            message=f"{sonuc['eksik_saat_sayisi']} saat için hava kaydı eksik."
         )
 
     except requests.exceptions.RequestException as e:
@@ -109,7 +109,7 @@ def past_weather(
 
         sonuc = past_location(db, active_user.location_id, baslangic_tarihi, bitis_tarihi)
 
-        eksik_tarihler = sonuc["eksik_tarihler"]
+        eksik_tarihler = [item["tarih"] for item in sonuc["eksik_saatler"]]
         koordinat = get_lat_and_long(db=db, location_id=active_user.location_id)
 
         if not eksik_tarihler:

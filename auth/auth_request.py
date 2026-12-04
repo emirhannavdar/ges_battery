@@ -9,15 +9,25 @@ from typing import Annotated
 from fastapi import Depends, APIRouter, HTTPException, Response, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from dotenv import load_dotenv
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi.responses import JSONResponse
-from api.errors.exceptions import AuthenticationError
+from api.errors.exceptions import AuthenticationError, ForbiddenError
 from auth.geocoding import konum_adayları_getir
 from auth.auth import UserInDB, User, get_current_user, auth_client, get_current_active_user, refresh_token_scheme, UserRole
-from database.database import get_db, get_user_db, get_user_by_email, get_user_db_full, create_user_db, user_logout, get_location, add_location
-from hash.hash_pass import get_hashed_password, controle_hash_password
+from database.database import (
+    get_db,
+    get_user_db,
+    get_user_by_email,
+    get_user_db_full,
+    create_user_db,
+    user_logout,
+    get_location,
+    add_location,
+    post_user_new_password
+)
+from hash.hash_pass import get_hashed_password, controle_hash_password, password_hash
 from auth.roles import admin_require_roles, viewer_require_roles
 from api.config.config import Config
 from api.response.response import _RestApi
@@ -46,6 +56,25 @@ def tr_title(metin: str) -> str:
         sonuc.append(ilk_harf + kalan)
 
     return " ".join(sonuc)
+
+class ResetPass(BaseModel):
+    email: str | None = None
+    past_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=16, max_length=1024)
+    new_password_2: str = Field(min_length=16, max_length=1024)
+
+class RegistrationForm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=3, max_length=50, pattern=r"^[^\s]+$")
+    full_name: str = Field(min_length=1, max_length=150, pattern=r"\S")
+    email: str = Field(max_length=255, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    password: str = Field(min_length=16, max_length=1024)
+
+    @field_validator("username", "full_name", "email", mode="before")
+    @classmethod
+    def trim_identity(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class SignUpForm(BaseModel):
@@ -162,6 +191,33 @@ async def login(
         "refresh_token": refresh_token["token"]
     }
 
+@auth.post('/reset/password')
+def resetPassword(
+        raw: ResetPass,
+        user: Annotated[User, Depends(get_current_active_user)],
+        db: Session = Depends(get_db)
+):
+    if raw.email is not None and raw.email != user.email:
+        raise ForbiddenError("Yalnızca kendi parolanızı değiştirebilirsiniz.")
+
+    if raw.new_password != raw.new_password_2:
+        raise HTTPException(422, "Yeni parolalar eşleşmiyor.")
+    if raw.new_password == raw.past_password:
+        raise HTTPException(422, "Mevcut parolanızdan farklı bir parola girin.")
+    if not any(char in string.punctuation for char in raw.new_password):
+        raise HTTPException(422, "Yeni parola en az bir özel karakter içermelidir.")
+
+    account = get_user_db(db, user.username)
+    old_hash = account["hashed_password"] if account and account["id"] == user.id else None
+    if not old_hash or not password_hash.verify(raw.past_password, old_hash):
+        raise ForbiddenError("Mevcut parolanızı kontrol edin.")
+
+    if not post_user_new_password(db, user.id, old_hash, get_hashed_password(raw.new_password)):
+        raise HTTPException(409, "Hesap değişti. Yeniden giriş yapıp tekrar deneyin.")
+
+    return {"success": True, "message": "Parola değiştirildi. Yeniden giriş yapın."}
+
+
 @auth.post('/refresh-access-token')
 async def refresh_access_token(
     refresh_token: Annotated[
@@ -209,13 +265,47 @@ async def refresh_access_token(
     }
 
 
+@auth.post('/register', status_code=201)
+def register(raw: RegistrationForm, request: Request, db: Session = Depends(get_db)):
+    ip = request.client.host if request.client else "unknown"
+    key = f"registration:{ip}"
+    try:
+        with redis_client.pipeline() as pipeline:
+            attempts, _ = pipeline.incr(key).expire(key, 3600, nx=True).execute()
+    except redis.RedisError as exc:
+        raise HTTPException(503, "Kayıt geçici olarak kullanılamıyor. Daha sonra tekrar deneyin.") from exc
+
+    if attempts > 10:
+        raise HTTPException(429, "Çok fazla kayıt denemesi. Daha sonra tekrar deneyin.")
+    if not any(char in string.punctuation for char in raw.password):
+        raise HTTPException(422, "Parola en az bir özel karakter içermelidir.")
+
+    try:
+        create_user_db(
+            db=db,
+            username=raw.username,
+            full_name=raw.full_name,
+            email=raw.email.lower(),
+            hashed_password=get_hashed_password(raw.password),
+            role="viewer",
+            location_id=None,
+        )
+    except IntegrityError as exc:
+        db.rollback()
+        if getattr(exc.orig, "sqlstate", None) != "23505":
+            raise
+        raise HTTPException(409, "Bu kullanıcı adı veya e-posta zaten kullanılıyor.") from exc
+
+    return {"message": "Hesabınız oluşturuldu. Giriş yapabilirsiniz."}
+
+
 @auth.post('/sign', status_code=201)
 def sign_up(
         raw: SignUpForm,
         db: Session = Depends(get_db),
         current_user: User = Depends(get_current_user),
         active_user: User = Depends(get_current_active_user),
-        user: dict = Depends(admin_require_roles()),
+        admin: User = Depends(admin_require_roles()),
 ):
     existing_user = get_user_db(db, raw.username)
     if existing_user:
@@ -232,7 +322,7 @@ def sign_up(
     if len(raw.password) <= 15 :
         raise HTTPException(
             status_code=400,
-            detail="En az 15 karakterlik bir şifre giriniz."
+            detail="En az 16 karakterlik bir parola girin."
         )
     if not any(char in string.punctuation for char in raw.password):
         raise HTTPException(

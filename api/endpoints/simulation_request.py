@@ -1,4 +1,5 @@
 import json
+from typing import Literal
 from uuid import uuid4, UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -187,6 +188,24 @@ def start_simulation_session(
     except Exception:
         db.rollback()
         raise
+
+@inverter_router.get('/sessions')
+def list_simulation_sessions(
+    db: Session = Depends(get_db),
+    user: User = Depends(operator_require_roles()),
+):
+    sessions = db.execute(
+        text("""
+            SELECT id, inverter_count, status, created_at
+            FROM simulation_sessions
+            WHERE user_id = :user_id
+            ORDER BY created_at DESC, id DESC
+            LIMIT 50
+        """),
+        {"user_id": user.id},
+    ).mappings().all()
+    return {"sessions": [dict(session) for session in sessions]}
+
 
 @inverter_router.get('/sessions/{simulation_id}')
 def get_simulations(
@@ -458,16 +477,7 @@ def get_session_inverter_data(
         "data": manager.get_inverter_data()
     }
 
-@inverter_router.post("/daily")
-def daily_simulation(
-    request: DailySimulationRequest,
-    db: Session = Depends(get_db),
-    active_user: User = Depends(get_current_active_user),
-    user_roles: dict = Depends(operator_require_roles())
-):
-    if active_user.location_id is None:
-        raise HTTPException(409, "Kullanıcıya konum atanmamış.")
-
+def load_daily_weather(db: Session, simulation_date: date, location_id: int):
     # 1. Seçilen günün hava durumu verilerini al
     result_db = db.execute(
         text("""
@@ -484,21 +494,17 @@ def daily_simulation(
             ORDER BY datetime_hours ASC
         """),
         {
-            "target_day": request.simulation_date.isoformat(),
-            "location_id": active_user.location_id,
+            "target_day": simulation_date.isoformat(),
+            "location_id": location_id,
         }
     )
 
     weather_rows = result_db.mappings().all()
 
-    if not weather_rows:
-        raise HTTPException(
-            status_code=404,
-            detail="Seçilen güne ait hava durumu verisi bulunamadı."
-        )
-
     # 2. Saatlik kayıtları doğrula
     hourly_weather = {}
+    incomplete_hours = []
+    seen_hours = set()
 
     for weather in weather_rows:
         raw_hour = weather["datetime_hours"]
@@ -526,20 +532,19 @@ def daily_simulation(
 
         hour = hour_value.hour
 
-        if hour in hourly_weather:
+        if hour in seen_hours:
             raise HTTPException(
                 status_code=409,
                 detail=f"{hour:02d}:00 için birden fazla kayıt var."
             )
 
+        seen_hours.add(hour)
         if (
             weather["temperature"] is None
             or weather["solar_radiation"] is None
         ):
-            raise HTTPException(
-                status_code=422,
-                detail=f"{hour:02d}:00 hava durumu verisi eksik."
-            )
+            incomplete_hours.append(hour)
+            continue
 
         hourly_weather[hour] = weather
 
@@ -548,6 +553,52 @@ def daily_simulation(
         for hour in range(24)
         if hour not in hourly_weather
     ]
+
+    return weather_rows, hourly_weather, missing_hours, incomplete_hours
+
+
+@inverter_router.get("/weather-readiness")
+def weather_readiness(
+    simulation_date: date,
+    db: Session = Depends(get_db),
+    active_user: User = Depends(get_current_active_user),
+    user_roles: User = Depends(operator_require_roles()),
+):
+    if active_user.location_id is None:
+        raise HTTPException(409, "Önce hesap ayarlarından bir konum seçin.")
+
+    _, hourly_weather, missing_hours, _ = load_daily_weather(
+        db, simulation_date, active_user.location_id
+    )
+    return {
+        "simulation_date": simulation_date,
+        "location_id": active_user.location_id,
+        "available_hours": len(hourly_weather),
+        "missing_hours": missing_hours,
+    }
+
+
+@inverter_router.post("/daily")
+def daily_simulation(
+    request: DailySimulationRequest,
+    db: Session = Depends(get_db),
+    active_user: User = Depends(get_current_active_user),
+    user_roles: dict = Depends(operator_require_roles())
+):
+    if active_user.location_id is None:
+        raise HTTPException(409, "Kullanıcıya konum atanmamış.")
+
+    weather_rows, hourly_weather, missing_hours, incomplete_hours = load_daily_weather(
+        db, request.simulation_date, active_user.location_id
+    )
+    if not weather_rows:
+        raise HTTPException(
+            status_code=404,
+            detail="Seçilen güne ait hava durumu verisi bulunamadı."
+        )
+
+    if incomplete_hours:
+        raise HTTPException(422, f"{incomplete_hours[0]:02d}:00 hava durumu verisi eksik.")
 
     if missing_hours:
         raise HTTPException(
@@ -760,20 +811,36 @@ def compare_simulations(
 def list_simulations(
     db: Session = Depends(get_db),
     active_user: User = Depends(get_current_active_user),
-    user_roles: dict = Depends(operator_require_roles())
+    user_roles: User = Depends(operator_require_roles()),
+    simulation_date: date | None = None,
+    search: str | None = Query(default=None, max_length=50),
+    order: Literal["created", "newest", "oldest"] = "created",
+    limit: int | None = Query(default=None, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
 ):
     simulations = get_simulations_by_user(
         db=db,
-        username=active_user.username
+        username=active_user.username,
+        simulation_date=simulation_date,
+        search=search,
+        order=order,
+        limit=limit,
+        offset=offset,
     )
+    next_offset = None
+    if limit is not None and len(simulations) > limit:
+        next_offset = offset + limit
+        simulations = simulations[:limit]
 
     return {
         "success": True,
         "data": {
             "count": len(simulations),
-            "simulations": simulations
+            "simulations": simulations,
+            "next_offset": next_offset,
         }
     }
+
 
 @inverter_router.get("/simulations/{simulation_id}")
 def simulation_detail(

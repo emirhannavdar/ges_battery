@@ -1,3 +1,4 @@
+from datetime import date
 import json
 from uuid import UUID
 
@@ -142,10 +143,38 @@ def save_daily_simulation(
 
 def get_simulations_by_user(
     db: Session,
-    username: str
+    username: str,
+    *,
+    simulation_date: date | None = None,
+    search: str | None = None,
+    order: str = "created",
+    limit: int | None = None,
+    offset: int = 0,
 ):
+    ordering = {
+        "created": "created_at DESC, id DESC",
+        "newest": "simulation_date DESC, id DESC",
+        "oldest": "simulation_date ASC, id ASC",
+    }[order]
+    filters = ["username = :username"]
+    params = {"username": username, "offset": offset}
+    if simulation_date is not None:
+        filters.append("simulation_date = :simulation_date")
+        params["simulation_date"] = simulation_date
+    if search:
+        filters.append("""
+            (strpos(CAST(id AS text), :search) > 0
+             OR strpos(CAST(simulation_date AS text), :search) > 0
+             OR strpos(to_char(simulation_date, 'DD.MM.YYYY'), :search) > 0)
+        """)
+        params["search"] = search
+    page_clause = "OFFSET :offset"
+    if limit is not None:
+        page_clause = "LIMIT :fetch_limit OFFSET :offset"
+        params["fetch_limit"] = limit + 1
+
     result = db.execute(
-        text("""
+        text(f"""
             SELECT
                 id,
                 simulation_date,
@@ -154,18 +183,17 @@ def get_simulations_by_user(
                 total_inverter_energy_kwh,
                 total_grid_energy_kwh,
                 total_transformer_loss_kwh,
+                ekk_active_power_limit_kw,
+                total_curtailed_energy_kwh,
                 created_at
             FROM simulation_runs
-            WHERE username = :username
-            ORDER BY created_at DESC, id DESC
+            WHERE {" AND ".join(filters)}
+            ORDER BY {ordering}
+            {page_clause}
         """),
-        {"username": username}
+        params,
     )
-
-    return [
-        dict(row)
-        for row in result.mappings().all()
-    ]
+    return [dict(row) for row in result.mappings().all()]
 
 
 def get_simulation_detail(

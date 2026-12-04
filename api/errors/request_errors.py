@@ -28,13 +28,14 @@ def handle_request_error(error: requests.exceptions.RequestException,service_nam
     else:
         message = f"{service_name} bağlantı hatası."
 
+    response = error.response
+    status_code = response.status_code if response is not None else None
 
     logger.error(   # hata kayıtları
-        "Servis: %s | Hata: %s | Detay: %s",
+        "Servis: %s | Hata Türü: %s | HTTP Durum: %s",
         service_name,
-        message,
-        str(error),
-        exc_info=True,      # hatasının traceback bilgisi
+        type(error).__name__,
+        status_code,
     )
 
     if isinstance(error, BaseException):

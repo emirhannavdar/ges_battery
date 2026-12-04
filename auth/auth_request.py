@@ -103,7 +103,7 @@ async def login(
 
         return JSONResponse(
             status_code=401,
-            content={"error_description": "Kullanıcı bulunamadı."}
+            content={"error_description": "Kullanıcı adı veya şifre hatalı!"}
         )
 
     if user_dict["role"] == None:
@@ -135,7 +135,7 @@ async def login(
         return JSONResponse(
             status_code=401,
             content={
-                "error_description": "Şifre yanlış."
+                "error_description": "Kullanıcı adı veya şifre hatalı!"
             }
         )
 
@@ -183,7 +183,7 @@ async def refresh_access_token(
     user = get_user_db_full(db, user_id)
 
     if not user:
-        raise AuthenticationError("Kullanıcı bulunamadı. Yönetici ile iletişime geçiniz.")
+        raise AuthenticationError("Kullanıcı adı veya şifre hatalı! Yönetici ile iletişime geçiniz.")
 
     if user["disabled"]:
         raise AuthenticationError("Kullanıcı aktif değil. Yönetici ile iletişime geçiniz.")
@@ -304,9 +304,7 @@ def updateLocation(
         db: Session = Depends(get_db),
 ):
     locationId = get_location(db=db, county=raw.il, district=raw.ilce)
-    print("******************************")
-    print(locationId)
-    print("******************************")
+
     if locationId is None:
         geo = konum_adayları_getir(raw.il, raw.ilce)
 

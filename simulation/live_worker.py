@@ -2,23 +2,50 @@ import logging
 import os
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from time import monotonic, sleep
 
+from requests.exceptions import HTTPError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from api.services.visual_crossing import OOP_VisualCrossing
 from database.database import SessionLocal, get_lat_and_long
-from database.weather_db import save_weather_data
+from database.weather_db import get_hourly_weather_window, save_weather_data
 from simulation.live_simulation import LiveWeatherUnavailable, create_live_session, persist_live_minute
 from simulation.live_tcp import serve_live_tcp
+from simulation.live_weather import validate_hourly_weather
 
 
 logger = logging.getLogger(__name__)
 
 
-def refresh_weather(location_id: int) -> None:
+WEATHER_CACHE_AGE = timedelta(hours=3)
+WEATHER_RECHECK_SECONDS = 600
+
+
+def weather_cache_is_fresh(previous, current, following, now: datetime) -> bool:
+    for start, end in ((previous, current), (current, following)):
+        if end is None or end["updated_at"] is None or end["updated_at"] <= now - WEATHER_CACHE_AGE:
+            return False
+
+        temperature = start["temperature"] if start is not None else None
+        temperature_row = end if temperature is None else start
+        if temperature_row["updated_at"] is None or temperature_row["updated_at"] <= now - WEATHER_CACHE_AGE:
+            return False
+        try:
+            validate_hourly_weather(end["solar_radiation"], temperature_row["temperature"])
+        except ValueError:
+            return False
+    return True
+
+
+def refresh_weather(location_id: int) -> bool:
+    now = datetime.now(UTC)
     with SessionLocal() as db:
+        window = get_hourly_weather_window(db, location_id, now)
+        if weather_cache_is_fresh(*window, now):
+            return False
         coordinates = get_lat_and_long(db, location_id)
 
     if coordinates is None:
@@ -33,6 +60,26 @@ def refresh_weather(location_id: int) -> None:
 
     with SessionLocal() as db:
         save_weather_data(db, location_id=location_id, weather_data=weather)
+    return True
+
+
+def weather_refresh_failure(exc: Exception, now: datetime) -> tuple[str, float]:
+    cause = exc.__cause__
+    response = cause.response if isinstance(cause, HTTPError) else None
+    if response is None or response.status_code != 429:
+        return "failed", WEATHER_RECHECK_SECONDS
+
+    retry_after = response.headers.get("Retry-After", "").strip()
+    try:
+        delay = int(retry_after)
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(retry_after)
+            delay = (retry_at - now).total_seconds() if retry_at.utcoffset() is not None else 0
+        except (TypeError, ValueError, OverflowError):
+            delay = 0
+
+    return "rate_limited", max(WEATHER_RECHECK_SECONDS, delay)
 
 
 def process_minute(minute_at: datetime) -> set[int]:
@@ -112,10 +159,11 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     logger.info("Canlı simülasyon worker'ı başladı.")
 
-    pending: dict[int, Future[None]] = {}
+    pending: dict[int, Future[bool]] = {}
     refresh_after: dict[int, float] = {}
+    weather_status: dict[int, str] = {}
 
-    with serve_live_tcp(), ThreadPoolExecutor(max_workers=2) as executor:
+    with serve_live_tcp(weather_status), ThreadPoolExecutor(max_workers=2) as executor:
         ensure_automatic_session()
         while True:
             minute_at = datetime.now(UTC).replace(second=0, microsecond=0)
@@ -127,17 +175,22 @@ def main() -> None:
 
                 del pending[location_id]
                 try:
-                    job.result()
+                    refreshed = job.result()
                 except Exception as exc:
-                    refresh_after[location_id] = now + 600
+                    status, delay = weather_refresh_failure(exc, datetime.now(UTC))
+                    weather_status[location_id] = status
+                    refresh_after[location_id] = now + delay
                     logger.warning(
-                        "Konum %s için hava verisi yenilenemedi (%s).",
+                        "Konum %s için hava verisi yenilenemedi (%s). Sonraki deneme %.0f saniye sonra.",
                         location_id,
-                        type(exc).__name__,
+                        status,
+                        delay,
                     )
                 else:
-                    refresh_after[location_id] = now + 3600
-                    logger.info("Konum %s için hava verisi yenilendi.", location_id)
+                    refresh_after[location_id] = now + WEATHER_RECHECK_SECONDS
+                    if refreshed:
+                        weather_status.pop(location_id, None)
+                        logger.info("Konum %s için hava verisi yenilendi.", location_id)
 
             try:
                 locations = process_minute(minute_at)

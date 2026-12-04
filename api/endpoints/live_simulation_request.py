@@ -14,6 +14,7 @@ from database.database import get_db
 from database.weather_db import get_current_weather_summary
 from simulation.live_simulation import create_live_session
 from simulation.live_tcp import SimulatorUnavailable, load_snapshot, read_simulator
+from simulation.live_weather import validate_hourly_weather
 
 live_router = APIRouter(prefix="/inverter/live", tags=["Live Simulation"])
 
@@ -178,12 +179,21 @@ def get_live_overview(user: Operator, db: Database):
             "kwh": round(grid_totals[day], 4),
         })
 
+    weather = get_current_weather_summary(db, user.location_id, now)
+    if weather is not None:
+        try:
+            validate_hourly_weather(weather["irradiance_w_m2"], weather["temperature_c"])
+        except ValueError:
+            weather["usable"] = False
+        else:
+            weather["usable"] = True
+
     latest = snapshot["latest"]
     return {
         "connected": connected,
         **snapshot,
         "stale": latest is not None and now - datetime.fromisoformat(latest["minute_at"]) >= timedelta(minutes=2),
-        "weather": get_current_weather_summary(db, user.location_id, now),
+        "weather": weather,
         "today": days[today],
         "yesterday": days[yesterday],
     }

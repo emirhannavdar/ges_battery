@@ -49,6 +49,8 @@ let locationSupportsEmail = false;
 let managedLocation = {il:'Ankara',ilce:'Çankaya'};
 let sessionStatus = 'created';
 let overviewConnected = true;
+let weatherRefreshStatus = null;
+let liveWeatherUsable = true;
 let overviewMinute = 540;
 let overviewOffset = 0;
 let overviewTime = Date.now();
@@ -190,12 +192,15 @@ const fixture = createServer(async (request,response)=>{
     const today = [{minute:540,kwh:10.2}];
     if(overviewMinute === 541) today.push({minute:541,kwh:21.4});
     return send(200,{
-      connected:overviewConnected,active:true,
+      connected:overviewConnected,active:true,weather_refresh_status:weatherRefreshStatus,
       site:{inverter_count:10,inverter_ac_rated_kw:100},
       weather:{
         il:locationId === 7 ? 'Ankara' : 'İzmir',ilce:locationId === 7 ? 'Çankaya' : 'Konak',
         hour_start:'2026-04-02T06:00:00Z',temperature_c:locationId === 7 ? null : 18.4,
-        cloud_cover_pct:locationId === 7 ? null : 35,irradiance_w_m2:locationId === 7 ? null : 422,
+        cloud_cover_pct:locationId === 7 ? null : 35,
+        irradiance_w_m2:locationId === 7 || !liveWeatherUsable ? null : 422,
+        usable:locationId !== 7 && liveWeatherUsable,
+        last_updated_at:locationId === 7 ? null : '2026-04-02T05:00:00Z',
       },
       latest:{minute_at:new Date(overviewTime - overviewOffset * 60000).toISOString(),
         grid_power_kw:overviewMinute === 540 ? 612.5 : 672.3,
@@ -367,6 +372,24 @@ try {
   overviewTime = Date.now();
   overviewConnected = true;
   await page.waitForSelector(inverterOne+'[data-state="live"]');
+
+  weatherRefreshStatus = 'rate_limited';
+  const weatherNotice = '.production-weather-notice';
+  await contains('Kayıtlı hava verisi kullanılıyor');
+  assert.match(await page.$eval(weatherNotice,element=>element.textContent),/istek sınırına ulaşıldı.*Son kayıt güncellemesi/);
+  assert.match(await page.$eval(inverterOne,element=>element.textContent),/67,909 kW/);
+
+  liveWeatherUsable = false;
+  overviewOffset = 30;
+  await page.waitForSelector(weatherNotice+'[data-tone="missing"]');
+  assert.match(await page.$eval(inverterOne,element=>element.textContent),/AC çıkışı—.*Hava verisi bekleniyor/);
+
+  liveWeatherUsable = true;
+  overviewOffset = 0;
+  overviewTime = Date.now();
+  weatherRefreshStatus = null;
+  await page.waitForSelector(inverterOne+'[data-state="live"]');
+  assert.equal(await page.$(weatherNotice),null);
   assert.equal(await page.evaluate(()=>Object.values(localStorage).some(value=>value.includes('access-token') || value.includes('smoke-test-token'))),false);
   for(const width of [375,768,1440]){
     await page.setViewport({width,height:850});

@@ -19,6 +19,8 @@ type WeatherSummary = {
   temperature_c:number|null;
   cloud_cover_pct:number|null;
   irradiance_w_m2:number|null;
+  last_updated_at?:string|null;
+  usable?:boolean;
 };
 
 type InverterTelemetry = {
@@ -29,6 +31,7 @@ type InverterTelemetry = {
 };
 type LiveOverview = {
   weather?:WeatherSummary|null;
+  weather_refresh_status?:'rate_limited'|'failed'|null;
   site?:ProductionSite|null;
   connected:boolean;
   active:boolean;
@@ -135,6 +138,8 @@ function Production({locationId}: {locationId:number|null}) {
         <span>{data.latest ? 'Son kayıt ' + localTime.format(new Date(data.latest.minute_at)) : 'Henüz dakika kaydı yok'}</span>
       </div>
 
+      {!error && data.active && data.connected && <WeatherSourceStatus data={data}/>}
+
       <div className="production-summary">
         <section className="panel production-metrics" aria-labelledby="production-power-heading">
           <h2 id="production-power-heading">Son ölçüm · Güç</h2>
@@ -183,20 +188,23 @@ function getInverterCardState(
   ageMinutes:number,
   hasReading:boolean,
   telemetry:InverterTelemetry|undefined,
-  active:boolean,
-  connected:boolean,
+  data:LiveOverview,
   requestFailed:boolean,
 ) {
   const expired = ageMinutes >= 30;
+  const weatherMissing = data.connected && !requestFailed && data.weather?.usable === false;
   if (telemetry?.status === 'fault') {
     return {tone:'error',label:telemetry.fault_reason?.trim() || 'İnvertör arızası',expired};
   }
-  if (!active) return {tone:expired ? 'error' : ageMinutes >= 5 ? 'warning' : 'neutral',label:'Oturum durduruldu',expired};
+  if (!data.active) return {tone:expired ? 'error' : ageMinutes >= 5 ? 'warning' : 'neutral',label:'Oturum durduruldu',expired};
+  if (weatherMissing) {
+    return {tone:expired ? 'error' : 'warning',label:'Hava verisi bekleniyor',expired};
+  }
   if (expired) {
     return {tone:'error',label:requestFailed ? 'Veri servisine ulaşılamıyor' : 'İletişim hatası',expired};
   }
   if (ageMinutes >= 5) return {tone:'warning',label:ageMinutes + ' dakikadır veri yok',expired};
-  if (requestFailed || !connected) return {tone:'neutral',label:'Bağlantı kesildi',expired};
+  if (requestFailed || !data.connected) return {tone:'neutral',label:'Bağlantı kesildi',expired};
   if (!hasReading) return {tone:'neutral',label:'İlk ölçüm bekleniyor',expired};
 
   const label = telemetry?.status ? inverterStatuses[telemetry.status] : undefined;
@@ -226,7 +234,7 @@ function SiteInverters({site,data,requestFailed}: {site:ProductionSite; data:Liv
         const measuredAt = power != null ? latest?.minute_at : undefined;
         const since = measuredAt ?? site.started_at;
         const ageMinutes = since ? Math.max(0,Math.floor((now - Date.parse(since)) / 60000)) : 0;
-        const state = getInverterCardState(ageMinutes,power != null,telemetry,data.active,data.connected,requestFailed);
+        const state = getInverterCardState(ageMinutes,power != null,telemetry,data,requestFailed);
         const shownPower = state.expired ? undefined : power;
         const energy = state.expired ? undefined : telemetry?.energy_kwh;
         const temperature = state.expired ? undefined : telemetry?.cell_temperature_c;
@@ -281,12 +289,36 @@ function ProductionWeather({weather,loading}: {weather?:WeatherSummary|null; loa
   </section>;
 }
 
+function WeatherSourceStatus({data}: {data:LiveOverview}) {
+  const {weather,weather_refresh_status: refreshStatus} = data;
+  const missing = weather?.usable === false;
+  const usingCache = weather?.usable === true && Boolean(refreshStatus);
+  if (!missing && !usingCache) return null;
+
+  const detail = refreshStatus === 'rate_limited' ? 'Hava sağlayıcısının istek sınırına ulaşıldı.'
+    : refreshStatus === 'failed' ? 'Sağlayıcıdan yeni hava verisi alınamadı.'
+    : 'Bu saat için geçerli ışınım veya sıcaklık kaydı gerekiyor.';
+  const lastUpdated = weather?.last_updated_at;
+
+  return <aside className="panel production-weather-notice" data-tone={missing ? 'missing' : 'cached'} role="status">
+    {missing ? <Clock size={18} aria-hidden="true"/> : <CloudSun size={18} aria-hidden="true"/>}
+    <div>
+      <strong>{missing ? 'Hava verisi bekleniyor' : 'Kayıtlı hava verisi kullanılıyor'}</strong>
+      <p>{detail}</p>
+    </div>
+    {lastUpdated && <time dateTime={lastUpdated}>Son kayıt güncellemesi {localTime.format(new Date(lastUpdated))} TSİ</time>}
+  </aside>;
+}
+
 function Connection({data,error}: {data:LiveOverview; error:string}) {
   if (error) return <span className="production-connection red" role="status">
     <CircleAlert size={16}/> Bağlantı kontrol edilemiyor
   </span>;
   if (!data.connected) return <span className="production-connection red" role="status">
     <CircleAlert size={16}/> Simülatöre ulaşılamıyor
+  </span>;
+  if (data.active && data.weather?.usable === false) return <span className="production-connection green" role="status">
+    <CircleCheck size={16}/> Simülatör bağlı
   </span>;
   if (!data.active || !data.latest) return <span className="production-connection" role="status">
     <Clock size={16}/> Veri bekleniyor

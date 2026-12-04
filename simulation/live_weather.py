@@ -23,6 +23,15 @@ def _valid_ghi(value: float | None) -> float | None:
     return float(value)
 
 
+def validate_hourly_weather(irradiance: float | None, temperature: float | None) -> tuple[float, float]:
+    mean = _valid_ghi(irradiance)
+    if mean is None:
+        raise ValueError("Geçerli saatlik ışınım kaydı bulunamadı.")
+    if temperature is None or not -70 <= temperature <= 70:
+        raise ValueError("Geçerli saatlik sıcaklık kaydı bulunamadı.")
+    return mean, float(temperature)
+
+
 def _boundary_slope(left: float, right: float) -> float:
     if left == 0 or right == 0:
         return 0.0
@@ -90,15 +99,10 @@ def build_minute_weather(
     if minute_at.utcoffset() is None:
         raise ValueError("Dakika bilgisi saat dilimi içermelidir.")
 
-    mean = _valid_ghi(current["solar_radiation"])
-    if mean is None:
-        raise ValueError("Geçerli saatlik ışınım kaydı bulunamadı.")
-
     temperature = previous["temperature"] if previous is not None else None
     if temperature is None:
         temperature = current["temperature"]
-    if temperature is None or not -70 <= temperature <= 70:
-        raise ValueError("Geçerli saatlik sıcaklık kaydı bulunamadı.")
+    mean, temperature = validate_hourly_weather(current["solar_radiation"], temperature)
 
     minute_utc = minute_at.astimezone(UTC)
     hour_start = minute_utc.replace(minute=0, second=0, microsecond=0)

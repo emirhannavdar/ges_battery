@@ -1,5 +1,7 @@
 import os
 from datetime import date, timedelta, datetime, time
+from typing import Optional
+from unittest import result
 
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -43,6 +45,16 @@ def get_user_db(db, username: str):
     )
 
     return result.mappings().first()
+
+def del_user_db(db, user_id: int):
+    result = db.execute(text("""
+        DELETE FROM users
+        WHERE id = :user_id    
+    """), {"user_id": user_id}
+    )
+    db.commit()
+
+    return result.rowcount == 1
 
 def post_user_new_password(db: Session, user_id: int, old_hash: str, new_hash: str) -> bool:
     result = db.execute(

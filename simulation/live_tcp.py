@@ -15,7 +15,7 @@ from database.database import SessionLocal
 logger = logging.getLogger(__name__)
 HOST = "127.0.0.1"
 MAX_REQUEST = 4096
-MAX_RESPONSE = 16384
+MAX_RESPONSE = 32768
 
 
 class SimulatorUnavailable(Exception):
@@ -55,13 +55,22 @@ def load_snapshot(db: Session, user_id: int, location_id: int) -> dict:
     reading = row["reading"]
     latest = None
     if reading is not None:
+        inverters = reading["inverters"]
         latest = {
             "minute_at": row["minute_at"].isoformat(),
             "grid_power_kw": reading["transformer"]["output_power_kw"],
             "inverter_power_kw": reading["total"]["active_power_kw"],
             "inverters": {
                 inverter_id: inverter["ac_power_kw"]
-                for inverter_id, inverter in reading["inverters"].items()
+                for inverter_id, inverter in inverters.items()
+            },
+            "inverter_telemetry": {
+                inverter_id: {
+                    "status": inverter.get("status"),
+                    "energy_kwh": inverter.get("energy_kwh"),
+                    "cell_temperature_c": inverter.get("cell_temperature_c"),
+                }
+                for inverter_id, inverter in inverters.items()
             },
         }
 

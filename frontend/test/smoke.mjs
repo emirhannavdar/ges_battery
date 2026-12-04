@@ -199,8 +199,13 @@ const fixture = createServer(async (request,response)=>{
         grid_power_kw:overviewMinute === 540 ? 612.5 : 672.3,
         inverter_power_kw:overviewMinute === 540 ? 618.69 : 679.09,
         inverters:Object.fromEntries(Array.from({length:10},(_,i)=>[
-          'inverter_'+(i+1),overviewMinute === 540 ? 61.869 : 67.909,
-        ]))},
+          'inverter_'+(i+1),i === 1 ? 0 : (overviewMinute === 540 ? 61.869 : 67.909) * (i === 0 ? 1 : 1.125),
+        ])),
+        inverter_telemetry:{
+          inverter_1:{status:'running',energy_kwh:2.159,cell_temperature_c:27.5},
+          inverter_2:{status:'fault',energy_kwh:0,cell_temperature_c:26.5},
+        },
+      },
       today:{date:'2026-04-02',points:today,inverter_kwh:overviewMinute === 540 ? 10.3115 : 21.6297},
       yesterday:{date:'2026-04-01',points:[{minute:539,kwh:9.4},{minute:540,kwh:19.2},{minute:541,kwh:28.7}]},
     });
@@ -330,18 +335,20 @@ try {
   await go('/');
   await contains('612,5');
   await contains('Sahada 10 invertör');
-  await page.click('.production-inverters summary');
-  await contains('61,869');
-  assert.equal(await page.$$eval('.production-inverters tbody tr',rows=>rows.length),10);
-  await page.click('.production-inverters summary');
+  assert.equal(await page.$$eval('.production-inverter-card',cards=>cards.length),10);
+  const inverterOne = '.production-inverter-card:first-child';
+  assert.match(await page.$eval(inverterOne,element=>element.textContent),/İnvertör 1.*61,869 kW.*Üretimde.*2,159 kWh.*27,5 °C/);
+  assert.match(await page.$eval('.production-inverter-card:nth-child(2)',element=>element.textContent),/Arızalı.*0 kWh/);
   assert.match(await page.$eval('#production-power-heading + dl',element=>element.textContent),/618,69 kW/);
   assert.match(await page.$eval('#production-energy-heading + dl',element=>element.textContent),/10,312 kWh/);
   const weatherSummary = '.production-head .production-weather';
   assert.match(await page.$eval(weatherSummary,element=>element.textContent), /Konak, İzmir.*18,4 °C.*%35.*422 W\/m²/);
   overviewMinute = 541;
   await contains('672,3');
+  assert.match(await page.$eval(inverterOne,element=>element.textContent),/67,909 kW/);
   overviewConnected = false;
   await contains('Simülatöre ulaşılamıyor');
+  assert.match(await page.$eval(inverterOne,element=>element.textContent),/67,909 kW.*Son kayıt/);
   await contains('672,3');
   overviewConnected = true;
   assert.equal(await page.evaluate(()=>Object.values(localStorage).some(value=>value.includes('access-token') || value.includes('smoke-test-token'))),false);

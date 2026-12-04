@@ -29,7 +29,8 @@ def tcp_port() -> int:
 def load_snapshot(db: Session, user_id: int, location_id: int) -> dict:
     row = db.execute(
         text("""
-            SELECT s.stopped_at IS NULL AS active, s.state -> 'config' AS config,
+            SELECT s.stopped_at IS NULL AS active, s.started_at,
+                s.state -> 'config' AS config,
                 r.minute_at, r.reading
             FROM public.live_simulation_sessions AS s
             LEFT JOIN LATERAL (
@@ -67,6 +68,7 @@ def load_snapshot(db: Session, user_id: int, location_id: int) -> dict:
             "inverter_telemetry": {
                 inverter_id: {
                     "status": inverter.get("status"),
+                    "fault_reason": inverter.get("fault_reason"),
                     "energy_kwh": inverter.get("energy_kwh"),
                     "cell_temperature_c": inverter.get("cell_temperature_c"),
                 }
@@ -77,6 +79,7 @@ def load_snapshot(db: Session, user_id: int, location_id: int) -> dict:
     return {
         "active": row["active"],
         "site": {
+            "started_at": row["started_at"].isoformat(),
             "inverter_count": config["inverter_count"],
             "inverter_ac_rated_kw": config["inverter_ac_rated_kw"],
         },

@@ -1,4 +1,6 @@
 from sqlalchemy import text
+from datetime import UTC, datetime, timedelta
+from sqlalchemy.orm import Session
 
 def save_weather_data(db, location_id: int, weather_data: dict):
 
@@ -59,3 +61,55 @@ def save_weather_data(db, location_id: int, weather_data: dict):
             )
 
     db.commit()
+
+def get_hourly_weather_pair(
+        db: Session,
+        location_id: int,
+        minute_at: datetime,
+):
+    if minute_at.utcoffset() is None:
+        raise ValueError("Dakika bilgisi saat dilimi içermelidir.")
+
+    current_hour = minute_at.astimezone(UTC).replace(
+        minute=0, second=0, microsecond=0
+    )
+    next_hour = current_hour + timedelta(hours=1)
+
+    rows = db.execute(text("""
+        SELECT temperature, solar_radiation, cloud_cover
+        FROM weather_data
+        WHERE location_id = :location_id AND measurement_time IN (:current_hour, :next_hour)
+        ORDER BY measurement_time
+    """),
+                      {
+                          "location_id": location_id,
+                          "current_hour": current_hour,
+                          "next_hour": next_hour
+                      },
+    ).mappings().all()
+
+    if len(rows) != 2:
+        return None
+
+    return rows[0], rows[1]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

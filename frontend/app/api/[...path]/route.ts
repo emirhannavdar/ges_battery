@@ -17,12 +17,16 @@ const paths = {
     /^visual_crossing\/(?:controle\/past\/data|weather\/full)$/,
     new RegExp('^epias/PTF/(?:Summary/' + localDate + '|' + timestamp + '/' + timestamp + ')$'),
     /^health\/ready$/,
+    /^inverter\/live\/sessions$/,
+    new RegExp('^inverter/live/sessions/' + uuid + '/readings$', 'i'),
   ],
   write: [
     /^auth\/(?:sign|reset\/password|update\/location)$/,
     /^inverter\/(?:daily|sessions)$/,
     new RegExp('^inverter/sessions/' + uuid + '/(?:start|step|reset|fault(?:/reset/inverter_[0-9]+)?)$', 'i'),
     /^epias\/(?:PTF|KPTF|token)$/,
+    /^inverter\/live\/sessions$/,
+    new RegExp('^inverter/live/sessions/' + uuid + '/stop$', 'i'),
   ],
 };
 const adminPaths = {
@@ -55,6 +59,7 @@ const jsonWrites = [
   /^inverter\/(?:daily|sessions)$/,
   /\/(?:step|fault)$/,
   /^epias\/token$/,
+  /^inverter\/live\/sessions$/,
 ];
 const weatherImports = new Map([
   ['weather/import', '/visual_crossing'],

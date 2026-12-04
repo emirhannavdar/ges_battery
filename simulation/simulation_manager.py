@@ -102,12 +102,15 @@ class SimulationManager:
             dt_seconds: float,
             cloud_cover=None,
             datetime_days=None,
-            datetime_hours=None
+            datetime_hours=None,
+            *,
+            allow_clock_gap: bool = False,
     ):
         requested_time = self.clock.validate_step(
             date_value=datetime_days,
             time_value=datetime_hours,
-            dt_seconds=dt_seconds
+            dt_seconds=dt_seconds,
+            allow_gap=allow_clock_gap
         )
 
         cell_temp = ambient_temp + (irradiance / 800) * 20

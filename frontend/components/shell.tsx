@@ -12,6 +12,7 @@ const simulationLinks = [
   ['/gecmis', 'Simülasyon geçmişi', History],
   ['/karsilastir', 'Karşılaştırma', GitCompareArrows],
   ['/oturumlar', 'Adımlı simülasyon', FlaskConical],
+  ['/canli', 'Canlı simülasyon', Activity],
 ] as const;
 const dataLinks = [
   ['/hava', 'Hava verisi', CloudSun],

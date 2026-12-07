@@ -1,12 +1,13 @@
 import logging
 import pathlib
 import string
+from email.policy import default
 import redis
 
 from sqlalchemy import text, false
 from uuid import UUID
 from typing import Annotated, Optional
-from fastapi import Depends, APIRouter, HTTPException, Response, Request
+from fastapi import Depends, APIRouter, HTTPException, Response, Request, Query
 from fastapi.security import OAuth2PasswordRequestForm
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -248,16 +249,21 @@ def resetPasswordAdmin(
         raise UnprocessableEntityError("Eski parola ile aynı parola girdiniz.")
 
     put_pass = put_user_new_password_admin(db, id, raw.email, get_hashed_password(raw.new_password))
-    if put_pass:
-        add_admin_log(
-            db=db,
-            actor_user_id=admin.id,
-            target_user_id=id,
-            action="password_reset",
-            details=f"{admin.username} admin kullanıcısı {id} id'li kullanıcının şifresini yeniledi."
-        )
+    try:
+        if put_pass:
+            add_admin_log(
+                db=db,
+                actor_user_id=admin.id,
+                target_user_id=id,
+                action="password_reset",
+                details=f"{admin.username} admin kullanıcısı {id} id'li kullanıcının şifresini yeniledi."
+            )
+            db.commit()
 
-        return _RestApi.ok(data=raw.email, message="Şifre değiştirildi")
+            return _RestApi.ok(data=raw.email, message="Şifre değiştirildi")
+    except Exception:
+        db.rollback()
+        raise
 
     raise ForbiddenError("Hata ile karşılaşıldı. Email veya id bilgisini yanlış girmiş olabilirsiniz.")
 
@@ -306,14 +312,19 @@ def updateRole(
             status_code=409,
             detail="Yeni rolü db'ye yazarken bir hata oluştu."
         )
+    try:
+        add_admin_log(
+            db=db,
+            actor_user_id=admin.id,
+            target_user_id=existing_user.id,
+            action="role_changed",
+            details=f"{admin.username} admin kullanıcısı {existing_user.username} adlı kullanıcının rolünü {raw.new_role} ile değiştirdi."
+        )
+        db.commit()
 
-    add_admin_log(
-        db=db,
-        actor_user_id=admin.id,
-        target_user_id=existing_user.id,
-        action="role_changed",
-        details=f"{admin.username} admin kullanıcısı {existing_user.username} adlı kullanıcının rolünü {raw.new_role} ile değiştirdi."
-    )
+    except Exception:
+        db.rollback()
+        raise
 
     return {
         "success": True,
@@ -328,11 +339,27 @@ def patch_user(
     user: Annotated[User, Depends(get_current_active_user)],
     db: Session = Depends(get_db),
     target_user_id: Optional[int] = None,
-    admin: User = Depends(admin_require_roles()),
 ):
     effective_target_id = target_user_id if target_user_id is not None else user.id
 
     warnings = []
+
+    disabled = raw.disabled
+
+    if user.role != "admin":
+        if target_user_id is not None:
+            raise ForbiddenError("Başka bir hesabı yalnızca yönetici güncelleyebilir.")
+
+        if disabled is not None:
+            if all(value is None for value in (raw.username, raw.full_name, raw.email)):
+                raise ForbiddenError("Hesap durumunu yalnızca yönetici değiştirebilir.")
+
+            disabled = None
+            warnings.append({
+                "field": "disabled",
+                "code": "ADMIN_REQUIRED",
+                "message": "Hesap durumu değiştirilmedi. Bu işlem için yönetici yetkisi gerekiyor.",
+            })
 
     try:
         user_up = get_user_patch(
@@ -341,16 +368,23 @@ def patch_user(
             username=raw.username,
             full_name=raw.full_name,
             email=raw.email,
-            disabled=raw.disabled
+            disabled=disabled
         )
 
-        add_admin_log(
-            db=db,
-            actor_user_id=admin.id,
-            target_user_id=effective_target_id,
-            action="user_information_update",
-            details=f"{admin.username} admin kullanıcısı {user_up["full_name"]} kullanıcının bilgilerini güncelledi"
-        )
+        if user_up is None:
+            raise ForbiddenError("Kullanıcı bilgileri güncellenemedi.")
+
+        if user.role == "admin" and target_user_id is not None:
+            add_admin_log(
+                db=db,
+                actor_user_id=user.id,
+                target_user_id=effective_target_id,
+                action="user_information_update",
+                details=f"{user_up['full_name']} kullanıcısının bilgileri güncellendi.",
+                commit=False,
+            )
+
+        db.commit()
 
     except IntegrityError as exc:
         db.rollback()
@@ -364,8 +398,9 @@ def patch_user(
 
         raise
 
-    if user_up is None:
-        raise ForbiddenError("kullanıcı bilgileri güncellenemedi. Tekrar deneyiniz.")
+    except Exception:
+        db.rollback()
+        raise
 
     return {
         "success": True,
@@ -530,6 +565,7 @@ def sign_up(
             action="new_user",
             details=f"{admin.username} admin kullanıcısı, {result["username"]} adlı kullanıcıyı oluşturdu."
         )
+        db.commit()
 
     except IntegrityError:
         db.rollback()
@@ -552,6 +588,18 @@ def sign_up(
         "username": raw.username,
         "email": raw.email
     }
+
+@auth.get('/admin/audit-logs')
+def auditLogsAdmin(
+        admin: User = Depends(admin_require_roles()),
+        db: Session = Depends(get_db),
+        limit: int = Query(default=50, ge=1, le=100)
+):
+    result = db.execute(
+        text("""SELECT * FROM public.admin_audit_log ORDER BY id DESC LIMIT :limit"""),{"limit":limit}
+    ).mappings().all()
+
+    return _RestApi.ok(data=[dict(row) for row in result], message="Başarılı")
 
 @auth.get('/admin/users')
 def list_admin_users(
@@ -588,14 +636,18 @@ def delUser(
             status_code=403,
             detail="Kullanıcı silinirken bir hata oluştu."
         )
-
-    add_admin_log(
-        db=db,
-        actor_user_id=admin.id,
-        target_user_id= user["id"],
-        action="user_deleted",
-        details=f"{admin.username} adlı admin kullanıcısı, {user["username"]} adlı kullanıcıyı sildi."
-    )
+    try:
+        add_admin_log(
+            db=db,
+            actor_user_id=admin.id,
+            target_user_id= user["id"],
+            action="user_deleted",
+            details=f"{admin.username} adlı admin kullanıcısı, {user["username"]} adlı kullanıcıyı sildi."
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
     return _RestApi.ok(data=True, message="Kullanıcı başarıyla silindi")
 
@@ -649,14 +701,18 @@ def updateLocation(
         ), {"location_id": locationId, "id": id}
     )
     db.commit()
-
-    add_admin_log(
-        db=db,
-        actor_user_id=admin.id,
-        target_user_id= target_user.id,
-        action="update_location",
-        details=f"{admin.username} admin kullanıcısı, {target_user["full_name"]} isimli kullanıcın lokasyonunu {raw.ilce}/{raw.il} olarak güncelledi."
-    )
+    try:
+        add_admin_log(
+            db=db,
+            actor_user_id=admin.id,
+            target_user_id= target_user.id,
+            action="update_location",
+            details=f"{admin.username} admin kullanıcısı, {target_user["full_name"]} isimli kullanıcın lokasyonunu {raw.ilce}/{raw.il} olarak güncelledi."
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
     return {
         "success": True,

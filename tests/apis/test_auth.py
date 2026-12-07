@@ -170,7 +170,7 @@ def test_auth_token_disabled_user(authenticated_client):
                 }
             )
 
-            assert response.status_code == 200
+            assert response.status_code == 401
 
         finally:
             app.dependency_overrides.pop(get_db, None)

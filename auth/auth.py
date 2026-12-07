@@ -237,13 +237,8 @@ class UserAuth:
         if user is None:
             raise AuthenticationError("Kullanıcı bulunamadı.")
 
-        if user.role != "admin":
-            if user.disabled:
-                raise AuthenticationError("Kullancı aktif değil. buraya girisun kardeşum işte")
-
-        print("***************************************")
-        print("Admin doğrulamasını atladık")
-        print("***************************************")
+        if user.disabled:
+            raise AuthenticationError("Kullancı aktif değil. buraya girisun kardeşum işte")
 
         sid = payload["sid"]
 

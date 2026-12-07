@@ -651,8 +651,60 @@ def delUser(
 
     return _RestApi.ok(data=True, message="Kullanıcı başarıyla silindi")
 
+@auth.post("/update/location")
+def update_my_location(
+    raw: UpLocation,
+    active_user: Annotated[User, Depends(get_current_active_user)],
+    db: Session = Depends(get_db),
+):
+    try:
+        location_id = get_location(db, county=raw.il, district=raw.ilce)
+
+        if location_id is None:
+            candidates = konum_adayları_getir(raw.il, raw.ilce)
+            if not candidates:
+                raise HTTPException(400, f"Konum bulunamadı: {raw.il}/{raw.ilce}")
+
+            selected = next(
+                (
+                    item for item in candidates
+                    if item.get("addresstype") in ("town", "district", "city")
+                ),
+                candidates[0],
+            )
+
+            location_id = add_location(
+                db=db,
+                enlem=float(selected["lat"]),
+                boylam=float(selected["lon"]),
+                il=raw.il,
+                ilce=raw.ilce,
+            )
+
+        db.execute(
+            text("""
+                UPDATE users
+                SET location_id = :location_id
+                WHERE id = :user_id
+            """),
+            {"location_id": location_id, "user_id": active_user.id},
+        )
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "success": True,
+        "new_location": raw.il,
+        "new_location_id": location_id,
+    }
+
+
+
 @auth.post('/update/location/{id}')
-def updateLocation(
+def updateLocationAdmin(
         raw: UpLocation,
         id: int,
         current_user: Annotated[User, Depends(get_current_user)],

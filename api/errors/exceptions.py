@@ -1,3 +1,5 @@
+from twisted.mail.smtp import messageid
+
 from api.errors.error_codes import ErrorCode
 
 class AppError(Exception):
@@ -57,7 +59,13 @@ class ForbiddenError(AppError):
             403
         )
 
-
+class UnprocessableEntityError(AppError):
+    def __init__( self,message: str):
+        super().__init__(
+            message,
+            ErrorCode.UnprocessableEntityError,
+            422
+        )
 
 
 

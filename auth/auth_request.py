@@ -1,10 +1,9 @@
 import logging
 import pathlib
 import string
-from email.policy import default
 import redis
 
-from sqlalchemy import text, false
+from sqlalchemy import text
 from uuid import UUID
 from typing import Annotated, Optional
 from fastapi import Depends, APIRouter, HTTPException, Response, Request, Query
@@ -251,12 +250,13 @@ def resetPasswordAdmin(
     put_pass = put_user_new_password_admin(db, id, raw.email, get_hashed_password(raw.new_password))
     try:
         if put_pass:
+            username = get_user_by_email(db, raw.email)
             add_admin_log(
                 db=db,
                 actor_user_id=admin.id,
                 target_user_id=id,
                 action="password_reset",
-                details=f"{admin.username} admin kullanıcısı {id} id'li kullanıcının şifresini yeniledi."
+                details=f"{admin.username} admin kullanıcısı {username["username"]} kullanıcının şifresini yeniledi."
             )
             db.commit()
 

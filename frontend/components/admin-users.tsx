@@ -104,7 +104,8 @@ function UserEditor({users}: {users:AdminUser[]}) {
       </div>
       <div className="account-form-stack">
         <RoleEditor target={target} onSave={role => recordUpdate({role})}/>
-        <LocationEditor target={target} onSave={(il,ilce) => recordUpdate({il,ilce})}/>
+        {target.id !== undefined && <LocationEditor target={target} targetId={target.id}
+          onSave={(il,ilce) => recordUpdate({il,ilce})}/>}
       </div>
     </div>}
   </>;
@@ -166,7 +167,7 @@ function RoleEditor({target,onSave}: {target:AdminUser;onSave:(role:string)=>voi
   </SectionForm>;
 }
 
-function LocationEditor({target,onSave}: {target:AdminUser;onSave:(il:string,ilce:string)=>void}) {
+function LocationEditor({target,targetId,onSave}: {target:AdminUser;targetId:number;onSave:(il:string,ilce:string)=>void}) {
   const action = useAction<SaveResult>();
   const place = [target.il,target.ilce].filter(Boolean).join(' / ');
   return <SectionForm title="Çalışma konumunu değiştir"
@@ -175,7 +176,7 @@ function LocationEditor({target,onSave}: {target:AdminUser;onSave:(il:string,ilc
       const il = formText(values,'il').trim();
       const ilce = formText(values,'ilce').trim();
       if (!il || !ilce) throw new Error('İl ve ilçeyi girin.');
-      const result = await post<SaveResult>('auth/admin/users/location',{email:target.email,il,ilce});
+      const result = await post<SaveResult>('auth/update/location/' + targetId,{il,ilce});
       if (!result.success) throw new Error(result.message || 'Konum güncellenemedi.');
       onSave(il,ilce);
       return result;

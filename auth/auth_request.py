@@ -1,8 +1,6 @@
 import logging
 import pathlib
 import string
-from logging import warning
-
 import redis
 
 from sqlalchemy import text
@@ -511,7 +509,7 @@ def list_admin_users(
 ):
     rows = db.execute(
         text("""
-            SELECT email, role
+            SELECT id, username, full_name, email, role, disabled
             FROM users
             ORDER BY email
         """)

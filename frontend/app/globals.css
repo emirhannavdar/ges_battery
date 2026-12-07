@@ -431,6 +431,9 @@ button:disabled svg{color:var(--muted)}
 .table-scroll a{font-weight:620;text-decoration:underline;text-underline-offset:3px}
 .parameter-list dd{text-align:right;white-space:normal;overflow-wrap:anywhere}
 .notice.success{background:var(--green-wash);color:var(--green)}
+.notice.warning{background:var(--warning-wash);color:var(--warning)}
+.account-form-stack{display:grid;gap:20px}
+.account-status{display:flex;gap:8px;align-items:center;margin-top:12px;color:var(--muted);font-size:.85rem}
 .notice .text-link{display:inline;margin-left:4px}
 .session-id,.ticket-result code{overflow-wrap:anywhere}
 .ticket-result{display:grid;justify-items:start;gap:12px}

@@ -8,6 +8,7 @@ import {useProfile} from './session-gate';
 import {Feedback, ModuleTabs, PageHead, PlaceFields, SectionForm, formText, useAction} from './workspace';
 import {AdminUsers, RoleField, useRoles} from './admin-users';
 import {Failure, Loading} from './data';
+import {ProfileEditor} from './profile-editor';
 
 const profileTabs = [['profil','Profil ve konum'],['parola','Parola']] as const;
 const accountTabs = [...profileTabs, ['yeni','Yeni hesap'], ['kullanicilar','Kullanıcı yönetimi']] as const;
@@ -22,14 +23,14 @@ export function Account({requested}: {requested?:string}) {
     {requested === 'yeni' && user.role !== 'admin' && <Feedback error="Yeni hesap oluşturmak için yönetici yetkisi gerekir."/>}
     {requested === 'kullanicilar' && user.role !== 'admin' && <Feedback error="Kullanıcı yönetimi için yönetici yetkisi gerekir."/>}
     {current === 'kullanicilar' ? <AdminUsers/> : current === 'yeni' ? <CreateAccount/> : current === 'parola' ? <PasswordForm/> : <div className="module-grid">
-      <section className="panel table-panel"><h2>Profil</h2><dl className="parameter-list">
-        <div><dt>Ad soyad</dt><dd>{user.full_name || '—'}</dd></div>
-        <div><dt>Kullanıcı adı</dt><dd>{user.username}</dd></div>
-        <div><dt>E-posta</dt><dd>{user.email || '—'}</dd></div>
-        <div><dt>Yetki</dt><dd>{roleLabel(user.role)}</dd></div>
-        <div><dt>Konum kaydı</dt><dd>{user.location_id == null ? 'Atanmamış' : '#' + user.location_id}</dd></div>
-      </dl></section>
-      <LocationForm onChange={refresh}/>
+      <ProfileEditor profile={user} onSave={() => { void refresh().catch(() => undefined); }}/>
+      <div className="account-form-stack">
+        <LocationForm onChange={refresh}/>
+        <section className="panel table-panel"><h2>Hesap bilgileri</h2><dl className="parameter-list">
+          <div><dt>Yetki</dt><dd>{roleLabel(user.role)}</dd></div>
+          <div><dt>Konum kaydı</dt><dd>{user.location_id == null ? 'Atanmamış' : '#' + user.location_id}</dd></div>
+        </dl></section>
+      </div>
     </div>}
   </>;
 }

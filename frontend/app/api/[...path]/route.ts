@@ -29,6 +29,7 @@ const paths = {
     new RegExp('^inverter/live/sessions/' + uuid + '/stop$', 'i'),
   ],
 };
+const profilePatchPath = /^auth\/update\/user(?:\/[1-9]\d*)?$/;
 const adminPaths = {
   read: new Set(['auth/admin/roles', 'auth/admin/users']),
   write: new Set(['auth/update/role', 'auth/admin/users/location']),
@@ -70,9 +71,11 @@ type Context = {params:Promise<{path:string[]}>};
 async function handle(request:NextRequest, context:Context) {
   const path = (await context.params).path.join('/');
   const post = request.method === 'POST';
+  const patch = request.method === 'PATCH';
+  const get = request.method === 'GET';
   const origin = process.env.FRONTEND_ORIGIN || request.nextUrl.protocol + '//' + request.headers.get('host');
   const secure = process.env.SESSION_COOKIE_SECURE === 'true' || origin.startsWith('https://');
-  if(post && request.headers.get('origin') !== origin) {
+  if((post || patch) && request.headers.get('origin') !== origin) {
     return error(403,'İstek kaynağı doğrulanamadı.');
   }
   // Remove the previous implementation's cookie during migration.
@@ -164,12 +167,16 @@ async function handle(request:NextRequest, context:Context) {
       },{headers:{'Cache-Control':'no-store'}}));
     }
     const weatherTarget = post ? weatherImports.get(path) : undefined;
-    const profile = !post && path === 'session/user';
+    const profile = get && path === 'session/user';
     const registration = post && path === 'session/register';
-    const adminRequest = adminPaths[post ? 'write' : 'read'].has(path);
+    const profilePatch = patch && profilePatchPath.test(path);
+    const adminRequest = patch ? profilePatch && path !== 'auth/update/user'
+      : adminPaths[post ? 'write' : 'read'].has(path);
     const adminLocation = post && path === 'auth/admin/users/location';
-    const allowed = adminRequest || registration || profile || weatherTarget || paths[post ? 'write' : 'read'].some(pattern => pattern.test(path));
+    const allowed = patch ? profilePatch : adminRequest || registration || profile || weatherTarget
+      || paths[post ? 'write' : 'read'].some(pattern => pattern.test(path));
     if (!allowed) return error(404, 'İşlem bulunamadı.');
+    if (patch && request.nextUrl.search) return error(422, 'Güncellenecek hesabı istek yolunda belirtin.');
 
     const authorization = request.headers.get('authorization');
     if (!registration && (!authorization || !/^Bearer\s+\S+$/i.test(authorization))) {
@@ -202,8 +209,8 @@ async function handle(request:NextRequest, context:Context) {
       }
     }
 
-    const init: RequestInit = {headers, method: post && !weatherTarget ? 'POST' : 'GET'};
-    if (post && !weatherTarget && (registration || jsonWrites.some(pattern => pattern.test(path)))) {
+    const init: RequestInit = {headers, method: weatherTarget ? 'GET' : request.method};
+    if (profilePatch || (post && !weatherTarget && (registration || jsonWrites.some(pattern => pattern.test(path))))) {
       let body: unknown = await request.json().catch(() => null);
       if (!body || typeof body !== 'object' || Array.isArray(body)) return error(422, 'Geçerli bir form gönderin.');
       if (adminLocation && (!('email' in body) || typeof body.email !== 'string' || !body.email.trim())) {
@@ -241,4 +248,4 @@ async function handle(request:NextRequest, context:Context) {
     return error(502,'FastAPI bağlantısı kurulamadı veya yanıt zaman aşımına uğradı.');
   }
 }
-export {handle as GET, handle as POST};
+export {handle as GET, handle as POST, handle as PATCH};

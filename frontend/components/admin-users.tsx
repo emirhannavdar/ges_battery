@@ -6,10 +6,15 @@ import {api, ApiError, post} from '@/lib/client';
 import {roleLabel} from '@/lib/contracts';
 import {Failure, Loading, useLoad} from './data';
 import {useProfile} from './session-gate';
+import {ProfileEditor} from './profile-editor';
 import {Feedback, PlaceFields, SectionForm, formText, useAction} from './workspace';
 
 const directory = z.object({
   users:z.array(z.object({
+    id:z.number().int().positive().optional(),
+    username:z.string().optional(),
+    full_name:z.string().nullish(),
+    disabled:z.boolean().nullish(),
     email:z.string().min(1),
     role:z.string().min(1),
     il:z.string().nullish(),
@@ -20,6 +25,7 @@ const directory = z.object({
 type AdminUser = z.infer<typeof directory>['users'][number];
 type SaveResult = {success:boolean;message?:string};
 type RoleResult = SaveResult & {new_role:string};
+const userKey = (user:AdminUser) => String(user.id ?? user.email);
 
 async function loadUsers() {
   try {
@@ -62,27 +68,41 @@ export function AdminUsers() {
 
 function UserEditor({users}: {users:AdminUser[]}) {
   const {user,refresh} = useProfile();
-  const [email,setEmail] = useState('');
+  const [selectedKey,setSelectedKey] = useState('');
   const [updates,setUpdates] = useState<Record<string,Partial<AdminUser>>>({});
-  const selected = users.find(account => account.email === email);
-  const target = selected ? {...selected,...updates[email]} : undefined;
-  function recordUpdate(accountEmail:string, update:Partial<AdminUser>) {
-    setUpdates(current => ({...current,[accountEmail]:{...current[accountEmail],...update}}));
-    if (user.email === accountEmail) void refresh().catch(() => undefined);
+  const accounts = users.map(account => ({...account,...updates[userKey(account)]}));
+  const target = accounts.find(account => userKey(account) === selectedKey);
+  function recordUpdate(update:Partial<AdminUser>) {
+    setUpdates(current => ({...current,[selectedKey]:{...current[selectedKey],...update}}));
+    if (target && (target.id !== undefined ? user.id === target.id : user.email === target.email)) {
+      void refresh().catch(() => undefined);
+    }
   }
   return <>
     <section className="panel table-panel">
       <h2>Kullanıcı seç</h2>
       <label className="module-narrow">Kullanıcı e-postası
-        <select value={email} onChange={event => setEmail(event.target.value)}>
+        <select value={selectedKey} onChange={event => setSelectedKey(event.target.value)}>
           <option value="">E-posta seçin</option>
-          {users.map(account => <option key={account.email} value={account.email}>{account.email}</option>)}
+          {accounts.map(account => <option key={userKey(account)} value={userKey(account)}>{account.email}</option>)}
         </select>
       </label>
+      {target?.disabled !== undefined && <p className="account-status">
+        Hesap durumu <strong className={target.disabled ? 'red' : 'green'}>{target.disabled ? 'Pasif' : 'Aktif'}</strong>
+      </p>}
     </section>
-    {target && <div className="module-grid" key={target.email}>
-      <RoleEditor target={target} onSave={role => recordUpdate(target.email,{role})}/>
-      <LocationEditor target={target} onSave={(il,ilce) => recordUpdate(target.email,{il,ilce})}/>
+    {target && <div className="module-grid" key={selectedKey}>
+      {target.id !== undefined && target.username !== undefined
+        ? <ProfileEditor targetId={target.id} disabled={target.disabled}
+          profile={{...target,username:target.username,full_name:target.full_name ?? null}}
+          onSave={({username,full_name,email,disabled}) => recordUpdate({
+            username,full_name,email:email ?? target.email,disabled,
+          })}/>
+        : <p className="notice">Profil düzenleme için kullanıcı listesinin hesap kimliğini ve kullanıcı adını döndürmesi gerekir.</p>}
+      <div className="account-form-stack">
+        <RoleEditor target={target} onSave={role => recordUpdate({role})}/>
+        <LocationEditor target={target} onSave={(il,ilce) => recordUpdate({il,ilce})}/>
+      </div>
     </div>}
   </>;
 }

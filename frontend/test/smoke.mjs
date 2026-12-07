@@ -45,6 +45,9 @@ let locationId = 1;
 let configuredPassword = 'test-only';
 let publicAccount;
 let managedRole = 'viewer';
+let ownProfile = {id:1,username:'operator',full_name:'Test Operatörü',email:'test@example.test',disabled:false};
+let managedProfile = {id:27,username:'managed',full_name:'Test Kullanıcısı',email:'managed@example.test',disabled:false};
+const profileWrites = [];
 let locationSupportsEmail = false;
 let managedLocation = {il:'Ankara',ilce:'Çankaya'};
 let sessionStatus = 'created';
@@ -105,10 +108,25 @@ const fixture = createServer(async (request,response)=>{
   if(path === '/auth/logout') return request.headers['x-refresh-token'] === refreshToken ? ok(null) : send(401,{detail:'Oturum geçersiz'});
   if(!allowToken || request.headers.authorization !== 'Bearer '+currentAccessToken) return send(401,{detail:'Oturum geçersiz'});
   if(denyPermission) return send(403,{detail:'Yetkiniz yok'});
-  if(path === '/auth/users/me') return send(200,{id:1,username:'operator',full_name:'Test Operatörü',email:'test@example.test',role,location_id:locationId,access_token:authToken});
+  if(path === '/auth/users/me') return send(200,{...ownProfile,role,location_id:locationId,access_token:authToken});
   if(path === '/auth/admin/users'){
     assert.equal(role,'admin');
-    return send(200,{users:[{email:'managed@example.test',role:managedRole,...managedLocation}]});
+    return send(200,{users:[{...managedProfile,role:managedRole,...managedLocation}]});
+  }
+  if(path === '/auth/update/user' || path === '/auth/update/user/27'){
+    assert.equal(request.method,'PATCH');
+    if(path.endsWith('/27')) assert.equal(role,'admin');
+    const values = JSON.parse(body);
+    profileWrites.push({path,values});
+    if(path.endsWith('/27')){
+      managedProfile = {...managedProfile,...values};
+      return send(200,{success:true,data:managedProfile,warnings:[]});
+    }
+    assert.equal(values.disabled,undefined);
+    ownProfile = {...ownProfile,...values};
+    return send(200,{success:true,data:ownProfile,warnings:[
+      {field:'profile',code:'TEST_WARNING',message:'Profil yanıtındaki örnek uyarı.'},
+    ]});
   }
   if(path === '/auth/update/role'){
     assert.equal(role,'admin');
@@ -130,7 +148,7 @@ const fixture = createServer(async (request,response)=>{
     if (values.email) {
       assert.ok(locationSupportsEmail);
       assert.equal(role,'admin');
-      assert.equal(values.email,'managed@example.test');
+      assert.equal(values.email,managedProfile.email);
       managedLocation = {il:values.il,ilce:values.ilce};
       return send(200,{success:true});
     }
@@ -493,6 +511,14 @@ try {
   await page.type('[name=ilce]','Çankaya');
   await click('Konumu kaydet');
   await contains('#7');
+  await setValue('full_name','Güncel Operatör');
+  await click('Profil değişikliklerini kaydet');
+  await contains('Profil değişiklikleri kaydedildi.');
+  await contains('Profil yanıtındaki örnek uyarı.');
+  await contains('Güncel Operatör');
+  assert.deepEqual(profileWrites.at(-1),{path:'/auth/update/user',values:{full_name:'Güncel Operatör'}});
+  assert.equal(await page.$('[name=disabled]'),null);
+  if(process.env.CAPTURE_UI) await page.screenshot({path:'.qa/profile-edit.png',fullPage:true});
   await go('/');
   await contains('Bu saat için hava verisi yok');
   assert.match(await page.$eval(weatherSummary,element=>element.textContent), /Çankaya, Ankara/);
@@ -503,11 +529,19 @@ try {
   assert.equal(await page.$('nav a[href="/piyasa"]'),null);
   await go('/hesap?islem=yeni');
   await contains('Yeni hesap oluşturmak için yönetici yetkisi gerekir.');
-  assert.equal(await page.$('[name=full_name]'),null);
+  assert.equal(await page.$$eval('main button',buttons=>buttons.some(button=>button.textContent.includes('Hesabı oluştur'))),false);
   await go('/hesap?islem=kullanicilar');
   await contains('Kullanıcı yönetimi için yönetici yetkisi gerekir.');
   const directoryDenied = await fetch(origin+'/api/auth/admin/users',{headers:{Authorization:'Bearer '+currentAccessToken}});
   assert.equal(directoryDenied.status,403);
+  const patchRequest = {method:'PATCH',body:'{}',headers:{Origin:origin,Authorization:'Bearer '+currentAccessToken,'Content-Type':'application/json'}};
+  assert.equal((await fetch(origin+'/api/auth/update/user/27',patchRequest)).status,403);
+  assert.equal((await fetch(origin+'/api/auth/update/user?target_user_id=27',patchRequest)).status,422);
+  assert.equal((await fetch(origin+'/api/auth/update/user',{
+    ...patchRequest,headers:{...patchRequest.headers,Origin:'http://localhost:9999'},
+  })).status,403);
+  assert.equal((await fetch(origin+'/api/auth/update/role',patchRequest)).status,404);
+  assert.equal(profileWrites.length,1);
 
 
   role = 'admin';
@@ -524,11 +558,34 @@ try {
 
   await go('/hesap?islem=kullanicilar');
   await page.waitForSelector('select');
-  await page.select('select','managed@example.test');
+  await page.select('select','27');
+  await page.waitForSelector('select[name="disabled"]');
+  assert.match(await page.$eval('.account-status',element=>element.textContent),/Aktif/);
+  assert.equal(await page.$eval('[name=username]',element=>element.value),'managed');
   await page.waitForSelector('select[name="new_role"] option[value="analyst"]',{visible:false});
   await page.select('select[name="new_role"]','analyst');
   await click('Rolü kaydet');
   await contains('Yeni rol kaydedildi: analyst.');
+  await setValue('email','managed-updated@example.test');
+  await page.select('select[name="disabled"]','true');
+  await click('Profil değişikliklerini kaydet');
+  await contains('Profil değişiklikleri kaydedildi.');
+  assert.match(await page.$eval('.account-status',element=>element.textContent),/Pasif/);
+  assert.deepEqual(profileWrites.at(-1),{
+    path:'/auth/update/user/27',values:{email:'managed-updated@example.test',disabled:true},
+  });
+  assert.equal(await page.$eval('select',element=>element.value),'27');
+  assert.match(await page.$eval('select option:checked',element=>element.textContent),/managed-updated@example.test/);
+  for(const width of [375,1440]){
+    await page.setViewport({width,height:850});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth));
+    assert.ok(await page.$eval('select[name="disabled"]',element=>element.getBoundingClientRect().width > 0));
+    if(process.env.CAPTURE_UI) await page.screenshot({path:'.qa/admin-profile-edit-'+width+'.png',fullPage:true});
+  }
+  await page.select('select[name="disabled"]','false');
+  await click('Profil değişikliklerini kaydet');
+  await page.waitForFunction(()=>document.querySelector('.account-status strong')?.textContent==='Aktif');
+  assert.deepEqual(profileWrites.at(-1),{path:'/auth/update/user/27',values:{disabled:false}});
   await setValue('il','İzmir');
   await setValue('ilce','Konak');
   await click('Kullanıcı konumunu kaydet');

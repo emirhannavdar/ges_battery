@@ -166,14 +166,13 @@ async def login(
 
     user = UserInDB(**user_dict)
 
-    if user.role != "admin":
-        if user.disabled:
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "error_description": "Kullanıcı aktif değil.",
-                },
-            )
+    if user.disabled:
+        return JSONResponse(
+            status_code=401,
+            content={
+                "error_description": "Kullanıcı aktif değil.",
+            },
+        )
 
     if controle_hash_password(db, password=form_data.password, username=form_data.username) != True:
         current_attempts = redis_client.incr(redis_key)
@@ -273,17 +272,24 @@ def updateRole(
         "message": f"{existing_user["username"]} kullanıcısının rolü {raw.new_role} ile değiştirildi."
     }
 
+@auth.patch('/update/user')
 @auth.patch('/update/user/{target_user_id}')
 def patch_user(
     raw: UpUser,
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(get_current_active_user)],
     db: Session = Depends(get_db),
-    target_user_id: int | None = None,
+    target_user_id: Optional[int] = None,
 ):
+    effective_target_id = target_user_id if target_user_id is not None else user.id
+
+    if target_user_id is not None:
+        if user.role != "admin":
+            raise ForbiddenError("Başkasının aktifliğini sadece admin değiştirebilir. lütfen id göndermeyiniz.")
+
     try:
         user_up = get_user_patch(
             db,
-            id=target_user_id,
+            id=effective_target_id,
             username=raw.username,
             full_name=raw.full_name,
             email=raw.email,

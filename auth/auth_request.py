@@ -1,6 +1,8 @@
 import logging
 import pathlib
 import string
+from logging import warning
+
 import redis
 
 from sqlalchemy import text
@@ -282,9 +284,26 @@ def patch_user(
 ):
     effective_target_id = target_user_id if target_user_id is not None else user.id
 
-    if target_user_id is not None:
-        if user.role != "admin":
+    warnings = []
+
+    if user.role != "admin":
+        if target_user_id is not None:
             raise ForbiddenError("Başkasının aktifliğini sadece admin değiştirebilir. lütfen id göndermeyiniz.")
+
+        if raw.disabled is not None:
+            if all(value is None for value in (raw.username, raw.full_name, raw.email, raw.email)):
+                raise ForbiddenError("Hesap durumunu yalnızca yönetici değiştirebilir")
+
+            raw.disabled = None
+            warnings.append({
+                "field": "disabled",
+                "code": "ADMIN_REQUIRED",
+                "message": "Hesap durumu değiştirilmedi. Bu işlem için yönetici yetkisi gerekiyor."
+            })
+
+    if target_user_id is not None:
+        if (raw.disabled, raw.username, raw.full_name, raw.email) is not None:
+            logger.info(f"{user.username} kullanıcısı {target_user_id} id li kullanıcının bilgilerini güncelledi.")
 
     try:
         user_up = get_user_patch(
@@ -313,7 +332,8 @@ def patch_user(
 
     return {
         "success": True,
-        "data": user_up
+        "data": user_up,
+        "warnings": warnings
     }
 
 @auth.post('/refresh-access-token')

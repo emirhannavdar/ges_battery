@@ -38,6 +38,7 @@ from database.database import (
     del_user_db,
     get_user_patch,
     put_user_new_password_admin,
+    add_admin_log
 )
 from hash.hash_pass import get_hashed_password, controle_hash_password, password_hash
 from auth.roles import admin_require_roles, viewer_require_roles
@@ -122,7 +123,6 @@ class SignUpForm(BaseModel):
 class UpLocation(BaseModel):
     il: str
     ilce: str
-    email: str | None = None
 
     @field_validator("il", "ilce")
     @classmethod
@@ -249,7 +249,14 @@ def resetPasswordAdmin(
 
     put_pass = put_user_new_password_admin(db, id, raw.email, get_hashed_password(raw.new_password))
     if put_pass:
-        logger.info(f"{user.username} admin kullanıcısı {raw.email} hesabının şifresini değiştirdi.")
+        add_admin_log(
+            db=db,
+            actor_user_id=admin.id,
+            target_user_id=id,
+            action="password_reset",
+            details=f"{admin.username} admin kullanıcısı {id} id'li kullanıcının şifresini yeniledi."
+        )
+
         return _RestApi.ok(data=raw.email, message="Şifre değiştirildi")
 
     raise ForbiddenError("Hata ile karşılaşıldı. Email veya id bilgisini yanlış girmiş olabilirsiniz.")
@@ -300,6 +307,14 @@ def updateRole(
             detail="Yeni rolü db'ye yazarken bir hata oluştu."
         )
 
+    add_admin_log(
+        db=db,
+        actor_user_id=admin.id,
+        target_user_id=existing_user.id,
+        action="role_changed",
+        details=f"{admin.username} admin kullanıcısı {existing_user.username} adlı kullanıcının rolünü {raw.new_role} ile değiştirdi."
+    )
+
     return {
         "success": True,
         "new_role": raw.new_role,
@@ -313,29 +328,11 @@ def patch_user(
     user: Annotated[User, Depends(get_current_active_user)],
     db: Session = Depends(get_db),
     target_user_id: Optional[int] = None,
+    admin: User = Depends(admin_require_roles()),
 ):
     effective_target_id = target_user_id if target_user_id is not None else user.id
 
     warnings = []
-
-    if user.role != "admin":
-        if target_user_id is not None:
-            raise ForbiddenError("Başkasının aktifliğini sadece admin değiştirebilir. lütfen id göndermeyiniz.")
-
-        if raw.disabled is not None:
-            if all(value is None for value in (raw.username, raw.full_name, raw.email, raw.email)):
-                raise ForbiddenError("Hesap durumunu yalnızca yönetici değiştirebilir")
-
-            raw.disabled = None
-            warnings.append({
-                "field": "disabled",
-                "code": "ADMIN_REQUIRED",
-                "message": "Hesap durumu değiştirilmedi. Bu işlem için yönetici yetkisi gerekiyor."
-            })
-
-    if target_user_id is not None:
-        if (raw.disabled, raw.username, raw.full_name, raw.email) is not None:
-            logger.info(f"{user.username} kullanıcısı {target_user_id} id li kullanıcının bilgilerini güncelledi.")
 
     try:
         user_up = get_user_patch(
@@ -345,6 +342,14 @@ def patch_user(
             full_name=raw.full_name,
             email=raw.email,
             disabled=raw.disabled
+        )
+
+        add_admin_log(
+            db=db,
+            actor_user_id=admin.id,
+            target_user_id=effective_target_id,
+            action="user_information_update",
+            details=f"{admin.username} admin kullanıcısı {user_up["full_name"]} kullanıcının bilgilerini güncelledi"
         )
 
     except IntegrityError as exc:
@@ -416,7 +421,11 @@ async def refresh_access_token(
 
 
 @auth.post('/register', status_code=201)
-def register(raw: RegistrationForm, request: Request, db: Session = Depends(get_db)):
+def register(
+        raw: RegistrationForm,
+        request: Request,
+        db: Session = Depends(get_db)
+):
     ip = request.client.host if request.client else "unknown"
     key = f"registration:{ip}"
     try:
@@ -504,7 +513,7 @@ def sign_up(
 
             locationId = add_location(db=db, enlem=lat, boylam=lon, il=raw.il, ilce=raw.ilce)
 
-        create_user_db(
+        result = create_user_db(
             db=db,
             username=raw.username,
             full_name=raw.full_name,
@@ -512,6 +521,14 @@ def sign_up(
             hashed_password=hashed_pass,
             role=raw.role,
             location_id= locationId,
+        )
+
+        add_admin_log(
+            db=db,
+            actor_user_id=admin.id,
+            target_user_id= result["id"],
+            action="new_user",
+            details=f"{admin.username} admin kullanıcısı, {result["username"]} adlı kullanıcıyı oluşturdu."
         )
 
     except IntegrityError:
@@ -572,29 +589,32 @@ def delUser(
             detail="Kullanıcı silinirken bir hata oluştu."
         )
 
+    add_admin_log(
+        db=db,
+        actor_user_id=admin.id,
+        target_user_id= user["id"],
+        action="user_deleted",
+        details=f"{admin.username} adlı admin kullanıcısı, {user["username"]} adlı kullanıcıyı sildi."
+    )
+
     return _RestApi.ok(data=True, message="Kullanıcı başarıyla silindi")
 
-@auth.post('/update/location')
+@auth.post('/update/location/{id}')
 def updateLocation(
         raw: UpLocation,
+        id: int,
         current_user: Annotated[User, Depends(get_current_user)],
         active_user: User = Depends(get_current_active_user),
         db: Session = Depends(get_db),
+        admin: User = Depends(admin_require_roles()),
 ):
-    target_user_id = active_user.id
 
-    if raw.email is not None:
-        if active_user.role != "admin":
-            raise ForbiddenError("Başka bir kullanıcının konumunu yalnızca yönetici değiştirebilir.")
-
-        target_user = get_user_by_email(db, raw.email.strip())
-        if target_user is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Kullanıcı bulunamadı."
-            )
-
-        target_user_id = target_user["id"]
+    target_user = get_user_db_full(db, id)
+    if target_user is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Kullanıcı bulunamadı."
+        )
 
     locationId = get_location(db=db, county=raw.il, district=raw.ilce)
 
@@ -612,7 +632,7 @@ def updateLocation(
             None
         ) or geo[0]
 
-        address = secilen_konum.get("address", {})
+        secilen_konum.get("address", {})
 
         lat = float(secilen_konum["lat"])
         lon = float(secilen_konum["lon"])
@@ -626,9 +646,17 @@ def updateLocation(
                 SET location_id = :location_id
                 WHERE id = :id
             """
-        ), {"location_id": locationId, "id": target_user_id}
+        ), {"location_id": locationId, "id": id}
     )
     db.commit()
+
+    add_admin_log(
+        db=db,
+        actor_user_id=admin.id,
+        target_user_id= target_user.id,
+        action="update_location",
+        details=f"{admin.username} admin kullanıcısı, {target_user["full_name"]} isimli kullanıcın lokasyonunu {raw.ilce}/{raw.il} olarak güncelledi."
+    )
 
     return {
         "success": True,

@@ -1,4 +1,5 @@
 import os
+import json
 from datetime import date, timedelta, datetime, time
 from typing import Optional
 from unittest import result
@@ -160,6 +161,34 @@ def get_lat_and_long(db, location_id: int):
 
     return result.mappings().first()
 
+def add_admin_log(
+        db,
+        actor_user_id: int,
+        target_user_id: int,
+        action: str,
+        details: str
+):
+    query = text("""
+        INSERT INTO public.admin_audit_log 
+            (actor_user_id, target_user_id, action, created_at, details)
+        VALUES 
+            (:actor_user_id, :target_user_id, :action, NOW(), :details)
+        RETURNING id
+    """)
+
+    result = db.execute(
+        query,
+        {
+            "actor_user_id": actor_user_id,
+            "target_user_id": target_user_id,
+            "action": action,
+            "details": json.dumps({"message": details}, ensure_ascii=False)
+        }
+    )
+
+    db.commit()
+    return result.scalar()
+
 def add_location(db, enlem: float, boylam: float, il: str, ilce: str):
     query = text(
         """
@@ -208,10 +237,11 @@ def create_user_db(
         """
             INSERT INTO users (username, full_name, email, hashed_password, disabled, role, location_id)
             VALUES (:username, :full_name, :email, :hashed_password, :disabled, :role, :location_id)
+            RETURNING id
         """
     )
 
-    db.execute(
+    result = db.execute(
         query,
         {
             "username": username,
@@ -223,10 +253,16 @@ def create_user_db(
             "location_id": location_id
         }
     )
-
+    user_id = result.scalar_one()
     db.commit()
 
-    return {"username": username, "email": email, "location_id": location_id , "status": "Kullanıcı başarıyla oluşturuldu"}
+    return {
+        "id": user_id,
+        "username": username,
+        "email": email,
+        "location_id": location_id,
+        "status": "Kullanıcı başarıyla oluşturuldu",
+    }
 
 def get_user_role(db, username:str, email: str):
     result = db.execute(

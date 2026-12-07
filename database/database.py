@@ -87,7 +87,6 @@ def get_user_patch(
     """
 
     row = db.execute(text(sql), params).mappings().one_or_none()
-    db.commit()
 
     return dict(row) if row is not None else None
 
@@ -166,7 +165,9 @@ def add_admin_log(
         actor_user_id: int,
         target_user_id: int,
         action: str,
-        details: str
+        details: str,
+        *,
+        commit: bool = True
 ):
     query = text("""
         INSERT INTO public.admin_audit_log 
@@ -186,8 +187,12 @@ def add_admin_log(
         }
     )
 
-    db.commit()
-    return result.scalar()
+    log_id = result.scalar_one()
+
+    if commit:
+        db.commit()
+
+    return log_id
 
 def add_location(db, enlem: float, boylam: float, il: str, ilce: str):
     query = text(

@@ -46,6 +46,51 @@ def get_user_db(db, username: str):
 
     return result.mappings().first()
 
+def get_user_patch(
+        db,
+        id,
+        username: str | None = None,
+        full_name: str | None = None,
+        email: str | None = None,
+        disabled: bool | None = None,
+):
+    updates = []
+    params = {"id": id}
+
+    if username is not None:
+        updates.append("username = :username")
+        params["username"] = username
+
+    if full_name is not None:
+        updates.append("full_name = :full_name")
+        params["full_name"] = full_name
+
+    if email is not None:
+        updates.append("email = :email")
+        params["email"] = email
+
+    if disabled is not None:
+        updates.append("disabled = :disabled")
+        params["disabled"] = disabled
+        if disabled:
+            updates.append("refresh_jti = NULL")
+
+    if not updates:
+        return None
+
+    sql = f"""
+        UPDATE users
+        SET {', '.join(updates)}
+        WHERE id = :id
+        RETURNING id, username, full_name, email, disabled
+    """
+
+    row = db.execute(text(sql), params).mappings().one_or_none()
+    db.commit()
+
+    return dict(row) if row is not None else None
+
+
 def del_user_db(db, user_id: int):
     result = db.execute(text("""
         DELETE FROM users

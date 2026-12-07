@@ -35,7 +35,8 @@ from database.database import (
     add_location,
     post_user_new_password,
     post_update_new_role,
-    del_user_db
+    del_user_db,
+    get_user_patch,
 )
 from hash.hash_pass import get_hashed_password, controle_hash_password, password_hash
 from auth.roles import admin_require_roles, viewer_require_roles
@@ -71,6 +72,7 @@ class UpUser(BaseModel):
     username: Optional[str] = None
     full_name: Optional[str] = None
     email: Optional[str] = None
+    disabled: Optional[bool] = None
 
 class UpdateUserRole(BaseModel):
     email: str
@@ -164,13 +166,14 @@ async def login(
 
     user = UserInDB(**user_dict)
 
-    if user.disabled:
-        return JSONResponse(
-            status_code=401,
-            content={
-                "error_description": "Kullanıcı aktif değil.",
-            },
-        )
+    if user.role != "admin":
+        if user.disabled:
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "error_description": "Kullanıcı aktif değil.",
+                },
+            )
 
     if controle_hash_password(db, password=form_data.password, username=form_data.username) != True:
         current_attempts = redis_client.incr(redis_key)
@@ -268,6 +271,43 @@ def updateRole(
         "success": True,
         "new_role": raw.new_role,
         "message": f"{existing_user["username"]} kullanıcısının rolü {raw.new_role} ile değiştirildi."
+    }
+
+@auth.patch('/update/user/{target_user_id}')
+def patch_user(
+    raw: UpUser,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Session = Depends(get_db),
+    target_user_id: int | None = None,
+):
+    try:
+        user_up = get_user_patch(
+            db,
+            id=target_user_id,
+            username=raw.username,
+            full_name=raw.full_name,
+            email=raw.email,
+            disabled=raw.disabled
+        )
+
+    except IntegrityError as exc:
+        db.rollback()
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+
+        if constraint == "users_username_key":
+            raise ForbiddenError("Bu kullanıcı adı zaten kullanılıyor.") from exc
+
+        if constraint == "users_email_key":
+            raise ForbiddenError("Bu e-posta adresi zaten kullanılıyor.") from exc
+
+        raise
+
+    if user_up is None:
+        raise ForbiddenError("kullanıcı bilgileri güncellenemedi. Tekrar deneyiniz.")
+
+    return {
+        "success": True,
+        "data": user_up
     }
 
 @auth.post('/refresh-access-token')

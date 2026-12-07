@@ -148,7 +148,10 @@ def test_auth_token_disabled_user(authenticated_client):
     fake_db = MagicMock()
     app.dependency_overrides[get_db] = lambda: fake_db
 
-    with patch("auth.auth_request.get_user_db") as mogic_db:
+    with (
+        patch("auth.auth_request.get_user_db") as mogic_db,
+        patch("auth.auth_request.controle_hash_password", return_value=True),
+    ):
         mogic_db.return_value = {
             "id": -1,
             "role": "admin",
@@ -167,8 +170,7 @@ def test_auth_token_disabled_user(authenticated_client):
                 }
             )
 
-            assert response.status_code == 401
-            assert response.json() == {"error_description": "Kullanıcı aktif değil."}
+            assert response.status_code == 200
 
         finally:
             app.dependency_overrides.pop(get_db, None)

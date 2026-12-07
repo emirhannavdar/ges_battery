@@ -48,6 +48,7 @@ let managedRole = 'viewer';
 let ownProfile = {id:1,username:'operator',full_name:'Test Operatörü',email:'test@example.test',disabled:false};
 let managedProfile = {id:27,username:'managed',full_name:'Test Kullanıcısı',email:'managed@example.test',disabled:false};
 const profileWrites = [];
+const adminPasswordWrites = [];
 let locationSupportsEmail = false;
 let managedLocation = {il:'Ankara',ilce:'Çankaya'};
 let sessionStatus = 'created';
@@ -155,6 +156,20 @@ const fixture = createServer(async (request,response)=>{
     assert.equal(values.il,'Ankara');
     locationId = 7;
     return send(200,{success:true,new_location:'Ankara',new_location_id:locationId});
+  }
+  if(path === '/auth/reset/password/27' || path === '/auth/reset/password/1'){
+    assert.equal(role,'admin');
+    assert.equal(request.method,'PUT');
+    const values = JSON.parse(body);
+    const account = path.endsWith('/27') ? managedProfile : ownProfile;
+    assert.equal(values.email,account.email);
+    assert.equal(values.new_password,values.new_password_2);
+    assert.equal(values.past_password,undefined);
+    if(values.new_password === 'simpletestpassword123'){
+      return send(422,{success:false,message:'Yeni parola en az bir özel karakter içermelidir.'});
+    }
+    adminPasswordWrites.push({id:account.id,email:account.email});
+    return send(200,{success:true,data:account.email,message:'Şifre değiştirildi'});
   }
   if(path === '/auth/reset/password'){
     const values = JSON.parse(body);
@@ -542,6 +557,10 @@ try {
   })).status,403);
   assert.equal((await fetch(origin+'/api/auth/update/role',patchRequest)).status,404);
   assert.equal(profileWrites.length,1);
+  assert.equal(await page.$('[name=new_password]'),null);
+  const resetRequest = {...patchRequest,method:'PUT'};
+  assert.equal((await fetch(origin+'/api/auth/reset/password/27',resetRequest)).status,403);
+  assert.equal(adminPasswordWrites.length,0);
 
 
   role = 'admin';
@@ -576,6 +595,39 @@ try {
   });
   assert.equal(await page.$eval('select',element=>element.value),'27');
   assert.match(await page.$eval('select option:checked',element=>element.textContent),/managed-updated@example.test/);
+  assert.equal((await fetch(origin+'/api/auth/reset/password/27',{
+    ...resetRequest,headers:{...resetRequest.headers,Origin:'http://localhost:9999'},
+  })).status,403);
+  assert.equal((await fetch(origin+'/api/auth/reset/password',resetRequest)).status,404);
+
+  await page.waitForSelector('[name=new_password_2]');
+  await setValue('new_password','fixture-password-2026!');
+  await setValue('new_password_2','fixture-password-2026?');
+  await click('Kullanıcı parolasını sıfırla');
+  await contains('Yeni parolalar eşleşmiyor.');
+  assert.equal(adminPasswordWrites.length,0);
+
+  await setValue('new_password','simpletestpassword123');
+  await setValue('new_password_2','simpletestpassword123');
+  await click('Kullanıcı parolasını sıfırla');
+  await contains('Yeni parola en az bir özel karakter içermelidir.');
+
+  await setValue('new_password','fixture-password-2026!');
+  await setValue('new_password_2','fixture-password-2026!');
+  await click('Kullanıcı parolasını sıfırla');
+  await contains('Kullanıcının parolası sıfırlandı.');
+  assert.deepEqual(adminPasswordWrites,[{id:27,email:'managed-updated@example.test'}]);
+  assert.equal(await page.$eval('[name=new_password]',input=>input.value),'');
+  assert.equal(await page.$eval('[name=new_password_2]',input=>input.value),'');
+  assert.ok((await browser.defaultBrowserContext().cookies()).some(item=>item.name==='ges_refresh'));
+
+  const resetOwn = await fetch(origin+'/api/auth/reset/password/1',{
+    ...resetRequest,body:JSON.stringify({
+      email:ownProfile.email,new_password:'fixture-password-2026!',new_password_2:'fixture-password-2026!',
+    }),
+  });
+  assert.equal(resetOwn.status,200);
+  assert.match(resetOwn.headers.get('set-cookie'),/ges_refresh=;.*Max-Age=0/i);
   for(const width of [375,1440]){
     await page.setViewport({width,height:850});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth));

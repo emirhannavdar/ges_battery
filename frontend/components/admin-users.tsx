@@ -1,6 +1,6 @@
 'use client';
 
-import {useState} from 'react';
+import {useId, useRef, useState} from 'react';
 import {z} from 'zod';
 import {api, ApiError, post} from '@/lib/client';
 import {roleLabel} from '@/lib/contracts';
@@ -92,19 +92,57 @@ function UserEditor({users}: {users:AdminUser[]}) {
       </p>}
     </section>
     {target && <div className="module-grid" key={selectedKey}>
-      {target.id !== undefined && target.username !== undefined
-        ? <ProfileEditor targetId={target.id} disabled={target.disabled}
-          profile={{...target,username:target.username,full_name:target.full_name ?? null}}
-          onSave={({username,full_name,email,disabled}) => recordUpdate({
-            username,full_name,email:email ?? target.email,disabled,
-          })}/>
-        : <p className="notice">Profil düzenleme için kullanıcı listesinin hesap kimliğini ve kullanıcı adını döndürmesi gerekir.</p>}
+      <div className="account-form-stack">
+        {target.id !== undefined && target.username !== undefined
+          ? <ProfileEditor targetId={target.id} disabled={target.disabled}
+            profile={{...target,username:target.username,full_name:target.full_name ?? null}}
+            onSave={({username,full_name,email,disabled}) => recordUpdate({
+              username,full_name,email:email ?? target.email,disabled,
+            })}/>
+          : <p className="notice">Profil düzenleme için kullanıcı listesinin hesap kimliğini ve kullanıcı adını döndürmesi gerekir.</p>}
+        {target.id !== undefined && <PasswordReset targetId={target.id} email={target.email} ownAccount={target.id === user.id}/>}
+      </div>
       <div className="account-form-stack">
         <RoleEditor target={target} onSave={role => recordUpdate({role})}/>
         <LocationEditor target={target} onSave={(il,ilce) => recordUpdate({il,ilce})}/>
       </div>
     </div>}
   </>;
+}
+
+function PasswordReset({targetId,email,ownAccount}: {targetId:number;email:string;ownAccount:boolean}) {
+  const action = useAction<SaveResult>();
+  const password = useRef<HTMLInputElement>(null);
+  const repeatedPassword = useRef<HTMLInputElement>(null);
+  const ruleId = useId();
+
+  return <SectionForm title="Parolayı sıfırla"
+    description={ownAccount
+      ? 'Kendi parolanızı sıfırladığınızda yeniden giriş yapmanız gerekir.'
+      : email + ' hesabının açık oturumu parola değiştiğinde kapanır.'}
+    label="Kullanıcı parolasını sıfırla" busy={action.busy}
+    submit={values => void action.run(async () => {
+      const newPassword = formText(values,'new_password');
+      const repeat = formText(values,'new_password_2');
+      if (newPassword !== repeat) throw new Error('Yeni parolalar eşleşmiyor.');
+      const result = await api<SaveResult>('auth/reset/password/' + targetId,{
+        method:'PUT',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({email,new_password:newPassword,new_password_2:repeat}),
+      });
+      if (!result.success) throw new Error(result.message || 'Parola sıfırlanamadı.');
+      return result;
+    }, () => {
+      if (password.current) password.current.value = '';
+      if (repeatedPassword.current) repeatedPassword.current.value = '';
+      if (ownAccount) window.location.replace('/giris?oturum=parola');
+    })}>
+    <label>Yeni parola<input ref={password} name="new_password" type="password"
+      autoComplete="new-password" required minLength={16} maxLength={1024} aria-describedby={ruleId}/></label>
+    <label>Yeni parola tekrar<input ref={repeatedPassword} name="new_password_2" type="password"
+      autoComplete="new-password" required minLength={16} maxLength={1024}/></label>
+    <p className="field-hint" id={ruleId}>En az 16 karakter ve bir özel karakter kullanın.</p>
+    <Feedback error={action.error} message={action.data ? 'Kullanıcının parolası sıfırlandı.' : undefined}/>
+  </SectionForm>;
 }
 
 function RoleEditor({target,onSave}: {target:AdminUser;onSave:(role:string)=>void}) {

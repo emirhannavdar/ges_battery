@@ -30,6 +30,7 @@ const paths = {
   ],
 };
 const profilePatchPath = /^auth\/update\/user(?:\/[1-9]\d*)?$/;
+const adminPasswordPath = /^auth\/reset\/password\/[1-9]\d*$/;
 const adminPaths = {
   read: new Set(['auth/admin/roles', 'auth/admin/users']),
   write: new Set(['auth/update/role', 'auth/admin/users/location']),
@@ -72,10 +73,11 @@ async function handle(request:NextRequest, context:Context) {
   const path = (await context.params).path.join('/');
   const post = request.method === 'POST';
   const patch = request.method === 'PATCH';
+  const put = request.method === 'PUT';
   const get = request.method === 'GET';
   const origin = process.env.FRONTEND_ORIGIN || request.nextUrl.protocol + '//' + request.headers.get('host');
   const secure = process.env.SESSION_COOKIE_SECURE === 'true' || origin.startsWith('https://');
-  if((post || patch) && request.headers.get('origin') !== origin) {
+  if((post || patch || put) && request.headers.get('origin') !== origin) {
     return error(403,'İstek kaynağı doğrulanamadı.');
   }
   // Remove the previous implementation's cookie during migration.
@@ -170,13 +172,15 @@ async function handle(request:NextRequest, context:Context) {
     const profile = get && path === 'session/user';
     const registration = post && path === 'session/register';
     const profilePatch = patch && profilePatchPath.test(path);
-    const adminRequest = patch ? profilePatch && path !== 'auth/update/user'
-      : adminPaths[post ? 'write' : 'read'].has(path);
+    const adminPasswordReset = put && adminPasswordPath.test(path);
+    const adminRequest = adminPasswordReset || (patch ? profilePatch && path !== 'auth/update/user'
+      : !put && adminPaths[post ? 'write' : 'read'].has(path));
     const adminLocation = post && path === 'auth/admin/users/location';
-    const allowed = patch ? profilePatch : adminRequest || registration || profile || weatherTarget
-      || paths[post ? 'write' : 'read'].some(pattern => pattern.test(path));
+    const allowed = put ? adminPasswordReset : patch ? profilePatch
+      : adminRequest || registration || profile || weatherTarget
+        || paths[post ? 'write' : 'read'].some(pattern => pattern.test(path));
     if (!allowed) return error(404, 'İşlem bulunamadı.');
-    if (patch && request.nextUrl.search) return error(422, 'Güncellenecek hesabı istek yolunda belirtin.');
+    if ((patch || put) && request.nextUrl.search) return error(422, 'Güncellenecek hesabı istek yolunda belirtin.');
 
     const authorization = request.headers.get('authorization');
     if (!registration && (!authorization || !/^Bearer\s+\S+$/i.test(authorization))) {
@@ -186,11 +190,13 @@ async function handle(request:NextRequest, context:Context) {
     const headers = new Headers();
     if (!registration && authorization) headers.set('Authorization', authorization);
 
+    let resetsOwnPassword = false;
     if (adminRequest) {
       const identity = await backend('/auth/users/me', {headers});
       if (!identity.ok) return error(identity.status, 'Yönetici oturumu doğrulanamadı.');
       const user = await identity.json();
       if (user.role !== 'admin') return error(403, 'Bu işlem için yönetici yetkisi gerekir.');
+      resetsOwnPassword = adminPasswordReset && String(user.id) === path.split('/').at(-1);
       if (path === 'auth/admin/roles' || adminLocation) {
         const spec = await backend('/openapi.json');
         if (!spec.ok) return error(502, 'FastAPI şeması okunamadı.');
@@ -210,7 +216,7 @@ async function handle(request:NextRequest, context:Context) {
     }
 
     const init: RequestInit = {headers, method: weatherTarget ? 'GET' : request.method};
-    if (profilePatch || (post && !weatherTarget && (registration || jsonWrites.some(pattern => pattern.test(path))))) {
+    if (profilePatch || adminPasswordReset || (post && !weatherTarget && (registration || jsonWrites.some(pattern => pattern.test(path))))) {
       let body: unknown = await request.json().catch(() => null);
       if (!body || typeof body !== 'object' || Array.isArray(body)) return error(422, 'Geçerli bir form gönderin.');
       if (adminLocation && (!('email' in body) || typeof body.email !== 'string' || !body.email.trim())) {
@@ -239,7 +245,7 @@ async function handle(request:NextRequest, context:Context) {
       body.detail = body.detail.map(({loc, msg}: {loc: unknown; msg: unknown}) => ({loc, msg}));
     }
     const result = NextResponse.json(body, {status: response.status, headers: {'Cache-Control': 'no-store'}});
-    if (response.ok && path === 'auth/reset/password') {
+    if (response.ok && ((post && path === 'auth/reset/password') || (resetsOwnPassword && body.success === true))) {
       result.cookies.set(refreshSession, '', {...options, secure, maxAge: 0});
       return clearLegacyCookie(result);
     }
@@ -248,4 +254,4 @@ async function handle(request:NextRequest, context:Context) {
     return error(502,'FastAPI bağlantısı kurulamadı veya yanıt zaman aşımına uğradı.');
   }
 }
-export {handle as GET, handle as POST, handle as PATCH};
+export {handle as GET, handle as POST, handle as PATCH, handle as PUT};

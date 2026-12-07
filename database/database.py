@@ -113,6 +113,18 @@ def post_user_new_password(db: Session, user_id: int, old_hash: str, new_hash: s
     db.commit()
     return result.rowcount == 1
 
+def put_user_new_password_admin(db: Session, user_id: int, email: str, new_hash: str) -> bool:
+    result = db.execute(
+        text("""
+            UPDATE users
+            SET hashed_password = :new_hash, refresh_jti = NULL
+            WHERE id = :user_id AND email = :email
+        """), {"user_id": user_id, "email": email, "new_hash": new_hash}
+    )
+
+    db.commit()
+    return result.rowcount == 1
+
 def post_update_new_role(db: Session, new_role: str, email: str, username: str):
     result = db.execute(text("""
         UPDATE users
@@ -231,7 +243,7 @@ def get_user_role(db, username:str, email: str):
 def get_user_db_full(db, user_id: int):
     result = db.execute(
         text("""
-            SELECT id, username, role, disabled, refresh_jti
+            SELECT id, username, role, disabled, refresh_jti, hashed_password, full_name, email
             FROM users
             WHERE id = :user_id
         """),{"user_id": user_id}

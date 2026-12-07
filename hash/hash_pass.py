@@ -11,13 +11,13 @@ password_hash = PasswordHash.recommended()
 def get_hashed_password(password: str):
     return password_hash.hash(password)
 
-def controle_hash_password(db: Annotated[Session, Depends(get_db)], password: str, username: str):
+def controle_hash_password(db: Annotated[Session, Depends(get_db)], password: str, id: int):
     result = db.execute(
         text("""
             SELECT hashed_password
             FROM users
-            WHERE username = :username
-        """), {"username": username}
+            WHERE id = :id
+        """), {"id": id}
     )
     db_hashed_password = result.scalar_one_or_none()
 

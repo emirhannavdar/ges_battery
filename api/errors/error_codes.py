@@ -6,3 +6,4 @@ class ErrorCode(IntEnum):
     EXTERNAL_SERVICE_ERROR = 102
     WEATHER_DATA_ERROR = 103
     FORBIDDEN=403
+    UnprocessableEntityError =422

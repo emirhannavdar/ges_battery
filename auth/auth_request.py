@@ -3,7 +3,7 @@ import pathlib
 import string
 import redis
 
-from sqlalchemy import text
+from sqlalchemy import text, false
 from uuid import UUID
 from typing import Annotated, Optional
 from fastapi import Depends, APIRouter, HTTPException, Response, Request
@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi.responses import JSONResponse
-from api.errors.exceptions import AuthenticationError, ForbiddenError
+from api.errors.exceptions import AuthenticationError, ForbiddenError, UnprocessableEntityError
 from auth.geocoding import konum_adayları_getir
 from auth.auth import (
     UserInDB,
@@ -37,6 +37,7 @@ from database.database import (
     post_update_new_role,
     del_user_db,
     get_user_patch,
+    put_user_new_password_admin,
 )
 from hash.hash_pass import get_hashed_password, controle_hash_password, password_hash
 from auth.roles import admin_require_roles, viewer_require_roles
@@ -82,11 +83,13 @@ class DeleteUser(BaseModel):
     email: str
     username: str
 
-class ResetPass(BaseModel):
+class AdminResetPass(BaseModel):
     email: str | None = None
-    past_password: str = Field(min_length=1, max_length=1024)
     new_password: str = Field(min_length=16, max_length=1024)
     new_password_2: str = Field(min_length=16, max_length=1024)
+
+class ResetPass(AdminResetPass):
+    past_password: str = Field(min_length=1, max_length=1024)
 
 class RegistrationForm(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -174,7 +177,7 @@ async def login(
             },
         )
 
-    if controle_hash_password(db, password=form_data.password, username=form_data.username) != True:
+    if controle_hash_password(db, password=form_data.password, id=user.id) != True:
         current_attempts = redis_client.incr(redis_key)
         if current_attempts == 1:
             redis_client.expire(redis_key, BLOCK_DURATION)
@@ -217,21 +220,52 @@ async def login(
         "refresh_token": refresh_token["token"]
     }
 
+def pass_controle_admin(new_password: str, new_password_2: str):
+    if new_password != new_password_2:
+        raise UnprocessableEntityError("Yeni parolalar eşleşmiyor.")
+
+    if not any(char in string.punctuation for char in new_password):
+        raise UnprocessableEntityError("Yeni parola en az bir özel karakter içermelidir.")
+
+def pass_controle(new_password: str, new_password_2: str, past_password: str):
+    pass_controle_admin(new_password, new_password_2)
+
+    if new_password == past_password:
+        raise UnprocessableEntityError("Mevcut parolanızdan farklı bir parola girin.")
+
+
+@auth.put('/reset/password/{id}')
+def resetPasswordAdmin(
+        id: int,
+        raw: AdminResetPass,
+        user: Annotated[User, Depends(get_current_active_user)],
+        db: Session = Depends(get_db),
+        admin: User = Depends(admin_require_roles()),
+):
+    pass_controle_admin(raw.new_password, raw.new_password_2)
+
+    if controle_hash_password(db=db, password=raw.new_password, id=id):
+        raise UnprocessableEntityError("Eski parola ile aynı parola girdiniz.")
+
+    put_pass = put_user_new_password_admin(db, id, raw.email, get_hashed_password(raw.new_password))
+    if put_pass:
+        logger.info(f"{user.username} admin kullanıcısı {raw.email} hesabının şifresini değiştirdi.")
+        return _RestApi.ok(data=raw.email, message="Şifre değiştirildi")
+
+    raise ForbiddenError("Hata ile karşılaşıldı. Email veya id bilgisini yanlış girmiş olabilirsiniz.")
+
+
+
 @auth.post('/reset/password')
 def resetPassword(
         raw: ResetPass,
         user: Annotated[User, Depends(get_current_active_user)],
-        db: Session = Depends(get_db)
+        db: Session = Depends(get_db),
 ):
     if raw.email is not None and raw.email != user.email:
         raise ForbiddenError("Yalnızca kendi parolanızı değiştirebilirsiniz.")
 
-    if raw.new_password != raw.new_password_2:
-        raise HTTPException(422, "Yeni parolalar eşleşmiyor.")
-    if raw.new_password == raw.past_password:
-        raise HTTPException(422, "Mevcut parolanızdan farklı bir parola girin.")
-    if not any(char in string.punctuation for char in raw.new_password):
-        raise HTTPException(422, "Yeni parola en az bir özel karakter içermelidir.")
+    pass_controle(raw.new_password, raw.new_password_2, raw.past_password)
 
     account = get_user_db(db, user.username)
     old_hash = account["hashed_password"] if account and account["id"] == user.id else None

@@ -2,16 +2,17 @@
 
 import {useRef} from 'react';
 import Link from 'next/link';
-import {post} from '@/lib/client';
+import {ApiError, post} from '@/lib/client';
 import {roleLabel} from '@/lib/contracts';
 import {useProfile} from './session-gate';
 import {Feedback, ModuleTabs, PageHead, PlaceFields, SectionForm, formText, useAction} from './workspace';
 import {AdminUsers, RoleField, useRoles} from './admin-users';
 import {Failure, Loading} from './data';
 import {ProfileEditor} from './profile-editor';
+import {AdminAuditLogs} from './admin-audit-logs';
 
 const profileTabs = [['profil','Profil ve konum'],['parola','Parola']] as const;
-const accountTabs = [...profileTabs, ['yeni','Yeni hesap'], ['kullanicilar','Kullanıcı yönetimi']] as const;
+const accountTabs = [...profileTabs, ['yeni','Yeni hesap'], ['kullanicilar','Kullanıcı yönetimi'], ['gecmis','İşlem geçmişi']] as const;
 
 export function Account({requested}: {requested?:string}) {
   const {user, refresh} = useProfile();
@@ -19,13 +20,14 @@ export function Account({requested}: {requested?:string}) {
   const current = tabs.find(([id]) => id === requested)?.[0] ?? 'profil';
   return <>
     <PageHead title="Hesap ayarları" description="Profilinizi, çalışma konumunuzu ve oturum güvenliğinizi yönetin."/>
-    <ModuleTabs base="/hesap" active={current} tabs={tabs}/>
+    <div className="account-tabs"><ModuleTabs base="/hesap" active={current} tabs={tabs}/></div>
     {requested === 'yeni' && user.role !== 'admin' && <Feedback error="Yeni hesap oluşturmak için yönetici yetkisi gerekir."/>}
     {requested === 'kullanicilar' && user.role !== 'admin' && <Feedback error="Kullanıcı yönetimi için yönetici yetkisi gerekir."/>}
-    {current === 'kullanicilar' ? <AdminUsers/> : current === 'yeni' ? <CreateAccount/> : current === 'parola' ? <PasswordForm/> : <div className="module-grid">
+    {requested === 'gecmis' && user.role !== 'admin' && <Feedback error="İşlem geçmişini görmek için yönetici yetkisi gerekir."/>}
+    {current === 'gecmis' ? <AdminAuditLogs/> : current === 'kullanicilar' ? <AdminUsers/> : current === 'yeni' ? <CreateAccount/> : current === 'parola' ? <PasswordForm/> : <div className="module-grid">
       <ProfileEditor profile={user} onSave={() => { void refresh().catch(() => undefined); }}/>
       <div className="account-form-stack">
-        <LocationForm onChange={refresh}/>
+        <LocationForm targetId={user.role === 'admin' ? user.id : undefined} onChange={refresh}/>
         <section className="panel table-panel"><h2>Hesap bilgileri</h2><dl className="parameter-list">
           <div><dt>Yetki</dt><dd>{roleLabel(user.role)}</dd></div>
           <div><dt>Konum kaydı</dt><dd>{user.location_id == null ? 'Atanmamış' : '#' + user.location_id}</dd></div>
@@ -35,12 +37,18 @@ export function Account({requested}: {requested?:string}) {
   </>;
 }
 
-function LocationForm({onChange}: {onChange:()=>Promise<void>}) {
+function LocationForm({targetId,onChange}: {targetId?:number;onChange:()=>Promise<void>}) {
   const action = useAction<{new_location:string; new_location_id:number}>();
   return <SectionForm title="Çalışma konumu" description="Hava verisi ve yeni simülasyonlar bu konuma göre hazırlanır."
     submit={values => void action.run(async () => {
-      const result = await post<{new_location:string; new_location_id:number}>('auth/update/location', {
+      const path = targetId === undefined ? 'auth/update/location' : 'auth/update/location/' + targetId;
+      const result = await post<{new_location:string; new_location_id:number}>(path, {
         il:formText(values,'il').trim(), ilce:formText(values,'ilce').trim(),
+      }).catch(error => {
+        if (targetId === undefined && error instanceof ApiError && error.status === 404) {
+          throw new Error('Kendi çalışma konumunuzu güncelleme işlemi API’de henüz kullanılamıyor.');
+        }
+        throw error;
       });
       await onChange();
       return result;

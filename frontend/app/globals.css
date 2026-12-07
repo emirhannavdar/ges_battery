@@ -433,6 +433,14 @@ button:disabled svg{color:var(--muted)}
 .notice.success{background:var(--green-wash);color:var(--green)}
 .notice.warning{background:var(--warning-wash);color:var(--warning)}
 .account-form-stack{display:grid;gap:20px}
+.account-tabs .module-tabs{flex-wrap:wrap;gap:0 20px}
+.audit-head{display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.audit-head p{margin-top:4px;color:var(--muted);font-size:.85rem}
+.audit-filters{display:grid;grid-template-columns:repeat(2,minmax(0,240px));gap:16px}
+.admin-audit td:last-child{white-space:normal;min-width:200px;overflow-wrap:anywhere}
+@media(max-width:480px){
+  .audit-filters{grid-template-columns:minmax(0,1fr)}
+}
 .account-status{display:flex;gap:8px;align-items:center;margin-top:12px;color:var(--muted);font-size:.85rem}
 .notice .text-link{display:inline;margin-left:4px}
 .session-id,.ticket-result code{overflow-wrap:anywhere}

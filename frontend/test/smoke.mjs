@@ -49,7 +49,16 @@ let ownProfile = {id:1,username:'operator',full_name:'Test Operatörü',email:'t
 let managedProfile = {id:27,username:'managed',full_name:'Test Kullanıcısı',email:'managed@example.test',disabled:false};
 const profileWrites = [];
 const adminPasswordWrites = [];
-let locationSupportsEmail = false;
+let selfLocationAvailable = false;
+const adminLocationWrites = [];
+let auditRows = [
+  {id:5,actor_user_id:1,target_user_id:27,action:'update_location',created_at:'2026-04-02T10:10:00Z',
+    details:{message:'Kullanıcının çalışma konumu güncellendi.'}},
+  {id:4,actor_user_id:1,target_user_id:27,action:'password_reset',created_at:'2026-04-02T10:00:00Z',
+    details:{message:'Yönetici seçili hesabın parolasını sıfırladı.'}},
+  {id:3,actor_user_id:1,target_user_id:35,action:'role_changed',created_at:'2026-04-02T09:50:00Z',
+    details:{message:'Rol operatör olarak değiştirildi.'}},
+];
 let managedLocation = {il:'Ankara',ilce:'Çankaya'};
 let sessionStatus = 'created';
 let overviewConnected = true;
@@ -75,10 +84,8 @@ const fixture = createServer(async (request,response)=>{
   for await(const chunk of request) chunks.push(chunk);
   const body = Buffer.concat(chunks).toString();
   if(path === '/openapi.json') return send(200,{
-    paths:{'/auth/update/location':{post:{requestBody:{content:{'application/json':{schema:{$ref:'#/components/schemas/UpLocation'}}}}}}},
     components:{schemas:{
       SignUpForm:{properties:{role:{enum:['admin','operator','viewer','analyst']}}},
-      UpLocation:{properties:{il:{},ilce:{},...(locationSupportsEmail ? {email:{}} : {})}},
     }},
   });
   if(path === '/auth/register'){
@@ -110,6 +117,12 @@ const fixture = createServer(async (request,response)=>{
   if(!allowToken || request.headers.authorization !== 'Bearer '+currentAccessToken) return send(401,{detail:'Oturum geçersiz'});
   if(denyPermission) return send(403,{detail:'Yetkiniz yok'});
   if(path === '/auth/users/me') return send(200,{...ownProfile,role,location_id:locationId,access_token:authToken});
+  if(path === '/auth/admin/audit-logs'){
+    assert.equal(role,'admin');
+    assert.equal(request.method,'GET');
+    assert.equal(url.searchParams.get('limit'),'100');
+    return ok(auditRows);
+  }
   if(path === '/auth/admin/users'){
     assert.equal(role,'admin');
     return send(200,{users:[{...managedProfile,role:managedRole,...managedLocation}]});
@@ -144,15 +157,19 @@ const fixture = createServer(async (request,response)=>{
     assert.equal(values.ilce,'Çankaya');
     return send(201,{username:values.username,message:'Hesap oluşturuldu.'});
   }
-  if(path === '/auth/update/location'){
+  if(path === '/auth/update/location/27' || path === '/auth/update/location/1'){
+    assert.equal(role,'admin');
+    assert.equal(request.method,'POST');
     const values = JSON.parse(body);
-    if (values.email) {
-      assert.ok(locationSupportsEmail);
-      assert.equal(role,'admin');
-      assert.equal(values.email,managedProfile.email);
-      managedLocation = {il:values.il,ilce:values.ilce};
-      return send(200,{success:true});
-    }
+    assert.deepEqual(Object.keys(values).sort(),['il','ilce']);
+    adminLocationWrites.push({path,values});
+    if(path.endsWith('/27')) managedLocation = {il:values.il,ilce:values.ilce};
+    else locationId = 8;
+    return send(200,{success:true,new_location:values.il,new_location_id:8});
+  }
+  if(path === '/auth/update/location'){
+    if(!selfLocationAvailable) return send(404,{detail:'Not Found'});
+    const values = JSON.parse(body);
     assert.equal(values.il,'Ankara');
     locationId = 7;
     return send(200,{success:true,new_location:'Ankara',new_location_id:locationId});
@@ -525,6 +542,9 @@ try {
   await page.type('[name=il]','Ankara');
   await page.type('[name=ilce]','Çankaya');
   await click('Konumu kaydet');
+  await contains('Kendi çalışma konumunuzu güncelleme işlemi API’de henüz kullanılamıyor.');
+  selfLocationAvailable = true;
+  await click('Konumu kaydet');
   await contains('#7');
   await setValue('full_name','Güncel Operatör');
   await click('Profil değişikliklerini kaydet');
@@ -549,6 +569,15 @@ try {
   await contains('Kullanıcı yönetimi için yönetici yetkisi gerekir.');
   const directoryDenied = await fetch(origin+'/api/auth/admin/users',{headers:{Authorization:'Bearer '+currentAccessToken}});
   assert.equal(directoryDenied.status,403);
+  assert.equal(await page.$('a[href="/hesap?islem=gecmis"]'),null);
+  await go('/hesap?islem=gecmis');
+  await contains('İşlem geçmişini görmek için yönetici yetkisi gerekir.');
+  assert.equal((await fetch(origin+'/api/auth/admin/audit-logs?limit=100',{
+    headers:{Authorization:'Bearer '+currentAccessToken},
+  })).status,403);
+  assert.equal((await fetch(origin+'/api/auth/update/location/27',{
+    method:'POST',body:'{}',headers:{Origin:origin,Authorization:'Bearer '+currentAccessToken,'Content-Type':'application/json'},
+  })).status,403);
   const patchRequest = {method:'PATCH',body:'{}',headers:{Origin:origin,Authorization:'Bearer '+currentAccessToken,'Content-Type':'application/json'}};
   assert.equal((await fetch(origin+'/api/auth/update/user/27',patchRequest)).status,403);
   assert.equal((await fetch(origin+'/api/auth/update/user?target_user_id=27',patchRequest)).status,422);
@@ -641,12 +670,46 @@ try {
   await setValue('il','İzmir');
   await setValue('ilce','Konak');
   await click('Kullanıcı konumunu kaydet');
-  await contains('konum API’sinin hedef e-postayı kabul etmesi gerekir.');
-  assert.deepEqual(managedLocation,{il:'Ankara',ilce:'Çankaya'});
-  locationSupportsEmail = true;
-  await click('Kullanıcı konumunu kaydet');
   await contains('Kullanıcının çalışma konumu güncellendi.');
   assert.deepEqual(managedLocation,{il:'İzmir',ilce:'Konak'});
+  assert.deepEqual(adminLocationWrites.at(-1),{path:'/auth/update/location/27',values:{il:'İzmir',ilce:'Konak'}});
+
+  await go('/hesap');
+  await page.waitForSelector('[name=il]');
+  await page.type('[name=il]','Bursa');
+  await page.type('[name=ilce]','Nilüfer');
+  await click('Konumu kaydet');
+  await contains('#8');
+  assert.deepEqual(adminLocationWrites.at(-1),{path:'/auth/update/location/1',values:{il:'Bursa',ilce:'Nilüfer'}});
+
+  await page.click('a[href="/hesap?islem=gecmis"]');
+  await contains('Yönetici işlem geçmişi');
+  await contains('Yönetici seçili hesabın parolasını sıfırladı.');
+  assert.equal(await page.$$eval('.admin-audit tbody tr',rows=>rows.length),3);
+  assert.match(await page.$eval('.admin-audit tbody tr:first-child',row=>row.textContent),/13:10:00.*#1.*#27.*Çalışma konumu değiştirildi/);
+  await page.type('.audit-filters input','27');
+  assert.equal(await page.$$eval('.admin-audit tbody tr',rows=>rows.length),2);
+  await page.select('.audit-filters select','password_reset');
+  assert.equal(await page.$$eval('.admin-audit tbody tr',rows=>rows.length),1);
+  await page.select('.audit-filters select','role_changed');
+  await contains('Filtreye uyan işlem bulunamadı.');
+  await page.select('.audit-filters select','');
+  await page.$eval('.audit-filters input',input=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  const savedAuditRows = auditRows;
+  auditRows = [];
+  await click('Kayıtları yenile');
+  await contains('Henüz yönetici işlemi kaydedilmemiş.');
+  auditRows = savedAuditRows;
+  await click('Kayıtları yenile');
+  await contains('Rol operatör olarak değiştirildi.');
+  for(const width of [375,1440]){
+    await page.setViewport({width,height:850});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth));
+    if(process.env.CAPTURE_UI) await page.screenshot({path:'.qa/admin-audit-'+width+'.png',fullPage:true});
+  }
 
 
   await go('/hava?islem=ayrinti');

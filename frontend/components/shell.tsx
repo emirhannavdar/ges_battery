@@ -59,7 +59,7 @@ export function Shell({user,children}:{user:Profile;children:React.ReactNode}) {
     <a className="skip-link" href="#ana-icerik">İçeriğe geç</a>
     <aside className="sidebar">
       <div className="rail-heading">
-        <Link href="/" className="brand" onClick={() => setMenu({path,open:false})}><span><Sun size={21}/></span><div>Helio<small>GES çalışma alanı</small></div></Link>
+        <Link href="/" className="brand" onClick={() => setMenu({path,open:false})}><span><Sun size={21}/></span><div>Emirhan GES Panel<small>GES çalışma alanı</small></div></Link>
         <button className="icon-button mobile-menu" aria-expanded={!!open} aria-controls="workspace-menu" type="button"
           aria-label={open ? 'Menüyü kapat' : 'Menüyü aç'} onClick={() => setMenu({path,open:!open})}>{open ? <X size={20}/> : <Menu size={20}/>}</button>
       </div>
@@ -74,7 +74,7 @@ export function Shell({user,children}:{user:Profile;children:React.ReactNode}) {
     </aside>
     <div className="workspace">
       <header className="topbar">
-        <div className="breadcrumbs"><span>Helio</span><ChevronRight size={14}/><strong>{current || (isResult ? 'Simülasyon sonucu' : 'Çalışma alanı')}</strong></div>
+        <div className="breadcrumbs"><span>Emirhan GES Panel</span><ChevronRight size={14}/><strong>{current || (isResult ? 'Simülasyon sonucu' : 'Çalışma alanı')}</strong></div>
         <div className="account">
           <Link href="/hesap" className="account-link"><span className="avatar" aria-hidden="true">{user.username.slice(0,2).toLocaleUpperCase('tr-TR')}</span>
             <span><strong>{user.full_name || user.username}</strong><small>{roleLabel(user.role)}</small></span></Link>

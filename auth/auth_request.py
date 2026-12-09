@@ -86,8 +86,8 @@ class DeleteUser(BaseModel):
 
 class AdminResetPass(BaseModel):
     email: str | None = None
-    new_password: str = Field(min_length=16, max_length=1024)
-    new_password_2: str = Field(min_length=16, max_length=1024)
+    new_password: str = Field(min_length=10, max_length=1024)
+    new_password_2: str = Field(min_length=10, max_length=1024)
 
 class ResetPass(AdminResetPass):
     past_password: str = Field(min_length=1, max_length=1024)
@@ -98,7 +98,7 @@ class RegistrationForm(BaseModel):
     username: str = Field(min_length=3, max_length=50, pattern=r"^[^\s]+$")
     full_name: str = Field(min_length=1, max_length=150, pattern=r"\S")
     email: str = Field(max_length=255, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-    password: str = Field(min_length=16, max_length=1024)
+    password: str = Field(min_length=10, max_length=1024)
 
     @field_validator("username", "full_name", "email", mode="before")
     @classmethod
@@ -516,7 +516,7 @@ def sign_up(
     if len(raw.password) <= 15 :
         raise HTTPException(
             status_code=400,
-            detail="En az 16 karakterlik bir parola girin."
+            detail="En az 10 karakterlik bir parola girin."
         )
     if not any(char in string.punctuation for char in raw.password):
         raise HTTPException(

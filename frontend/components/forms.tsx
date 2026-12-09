@@ -70,9 +70,9 @@ export function Register() {
     <label>Ad soyad<input name="full_name" autoComplete="name" required maxLength={150}/></label>
     <label>Kullanıcı adı<input name="username" autoComplete="username" required minLength={3} maxLength={50}/></label>
     <label>E-posta<input name="email" type="email" autoComplete="email" required maxLength={255}/></label>
-    <label>Parola<input name="password" type="password" autoComplete="new-password" required minLength={16} maxLength={1024} aria-describedby="registration-password-rule"/></label>
-    <label>Parola tekrar<input name="confirm_password" type="password" autoComplete="new-password" required minLength={16} maxLength={1024}/></label>
-    <p className="field-hint" id="registration-password-rule">En az 16 karakter ve bir özel karakter kullanın.</p>
+    <label>Parola<input name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={1024} aria-describedby="registration-password-rule"/></label>
+    <label>Parola tekrar<input name="confirm_password" type="password" autoComplete="new-password" required minLength={10} maxLength={1024}/></label>
+    <p className="field-hint" id="registration-password-rule">En az 10 karakter ve bir özel karakter kullanın.</p>
     {error && <p className="notice danger" role="alert">{error}</p>}
     <button className="primary" disabled={busy}>{busy ? 'Hesap oluşturuluyor…' : 'Hesap oluştur'}<ArrowRight size={18}/></button>
     <div className="login-account-link"><Link href="/giris">Giriş ekranına dön</Link></div>

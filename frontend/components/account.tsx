@@ -69,9 +69,9 @@ function PasswordForm() {
         return post('auth/reset/password', {past_password:formText(values,'past_password'), new_password:next, new_password_2:repeat});
       }, () => window.location.replace('/giris?oturum=parola'))} label="Parolayı güncelle" busy={action.busy}>
       <label>Mevcut parola<input name="past_password" type="password" autoComplete="current-password" required maxLength={1024}/></label>
-      <label>Yeni parola<input name="new_password" type="password" autoComplete="new-password" required minLength={16} maxLength={1024} aria-describedby="password-rule"/></label>
-      <label>Yeni parola tekrar<input name="new_password_2" type="password" autoComplete="new-password" required minLength={16} maxLength={1024}/></label>
-      <p className="field-hint" id="password-rule">En az 16 karakter ve bir özel karakter kullanın.</p>
+      <label>Yeni parola<input name="new_password" type="password" autoComplete="new-password" required minLength={10} maxLength={1024} aria-describedby="password-rule"/></label>
+      <label>Yeni parola tekrar<input name="new_password_2" type="password" autoComplete="new-password" required minLength={10} maxLength={1024}/></label>
+      <p className="field-hint" id="password-rule">En az 10 karakter ve bir özel karakter kullanın.</p>
       <Feedback error={action.error}/>
     </SectionForm>
   </div>;
@@ -100,8 +100,8 @@ function CreateAccount() {
         <RoleField label="Yetki" name="role" roles={roles.data} initial={roles.data.includes('viewer') ? 'viewer' : ''}/>
       </div>
       <PlaceFields/>
-      <label>Başlangıç parolası<input ref={password} name="password" type="password" required minLength={16} maxLength={1024} autoComplete="new-password"/></label>
-      <p className="field-hint">En az 16 karakter ve bir özel karakter kullanın.</p>
+      <label>Başlangıç parolası<input ref={password} name="password" type="password" required minLength={10} maxLength={1024} autoComplete="new-password"/></label>
+      <p className="field-hint">En az 10 karakter ve bir özel karakter kullanın.</p>
       <Feedback error={action.error} message={action.data ? action.data.username + ' hesabı oluşturuldu.' : undefined}/>
     </SectionForm>
   </div>;

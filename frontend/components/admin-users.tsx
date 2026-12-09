@@ -138,10 +138,10 @@ function PasswordReset({targetId,email,ownAccount}: {targetId:number;email:strin
       if (ownAccount) window.location.replace('/giris?oturum=parola');
     })}>
     <label>Yeni parola<input ref={password} name="new_password" type="password"
-      autoComplete="new-password" required minLength={16} maxLength={1024} aria-describedby={ruleId}/></label>
+      autoComplete="new-password" required minLength={10} maxLength={1024} aria-describedby={ruleId}/></label>
     <label>Yeni parola tekrar<input ref={repeatedPassword} name="new_password_2" type="password"
-      autoComplete="new-password" required minLength={16} maxLength={1024}/></label>
-    <p className="field-hint" id={ruleId}>En az 16 karakter ve bir özel karakter kullanın.</p>
+      autoComplete="new-password" required minLength={10} maxLength={1024}/></label>
+    <p className="field-hint" id={ruleId}>En az 10 karakter ve bir özel karakter kullanın.</p>
     <Feedback error={action.error} message={action.data ? 'Kullanıcının parolası sıfırlandı.' : undefined}/>
   </SectionForm>;
 }

@@ -2,6 +2,8 @@ import logging
 import pathlib
 import string
 import redis
+import os
+import secrets
 
 from sqlalchemy import text
 from uuid import UUID
@@ -50,6 +52,11 @@ load_dotenv(BASE_DIR / '.env')
 
 auth = APIRouter()
 
+#EMAIL GONDERIMI DEMO
+REGISTER_SWAGGER_DEMO = os.getenv("REGISTER_SWAGGER_DEMO") == "1"
+REGISTRATION_CODE_TTL = 300
+#EMAIL GONDERIMI DEMO
+
 redis_client = redis.Redis.from_url(
     Config._REDIS_URL or "redis://localhost:6379/0",
     decode_responses=True,
@@ -94,7 +101,7 @@ class ResetPass(AdminResetPass):
 
 class RegistrationForm(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
+    verification_code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
     username: str = Field(min_length=3, max_length=50, pattern=r"^[^\s]+$")
     full_name: str = Field(min_length=1, max_length=150, pattern=r"\S")
     email: str = Field(max_length=255, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -105,6 +112,12 @@ class RegistrationForm(BaseModel):
     def trim_identity(cls, value):
         return value.strip() if isinstance(value, str) else value
 
+class RegistrationCodeRequest(BaseModel):
+    email: str = Field(max_length=255, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+
+def registration_code_key(email: str) -> str:
+    return f"registration:code:{email.strip().lower()}"
 
 class SignUpForm(BaseModel):
     username: str
@@ -234,7 +247,7 @@ def pass_controle(new_password: str, new_password_2: str, past_password: str):
         raise UnprocessableEntityError("Mevcut parolanızdan farklı bir parola girin.")
 
 
-@auth.put('/reset/password/{id}')
+@auth.post('/reset/password/{id}')
 def resetPasswordAdmin(
         id: int,
         raw: AdminResetPass,
@@ -454,6 +467,39 @@ async def refresh_access_token(
         "token_type": "bearer"
     }
 
+@auth.post('/register/code')
+def issue_registration_code(
+    raw: RegistrationCodeRequest,
+    request: Request,
+    response: Response,
+):
+    if (
+        not REGISTER_SWAGGER_DEMO
+        or request.client is None
+        or request.client.host not in {"127.0.0.1", "::1"}
+    ):
+        raise HTTPException(status_code=404, detail="işlem bulunamadı")
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+
+    try:
+        saved = redis_client.set(
+            registration_code_key(raw.email),
+            code,
+            ex=REGISTRATION_CODE_TTL,
+            nx=True,
+        )
+    except redis.RedisError as exc:
+        raise HTTPException(status_code=503, detail="Onay kodu oluşturulamadı.") from exc
+
+    if not saved:
+        raise HTTPException(
+            status_code=429,
+            detail="Bu adres için geçerli bir kod var. Süresinin dolmasını bekleyin.",
+        )
+
+    response.headers["Cache-Control"] = "no-store"
+    return {"code": code, "expires_in": REGISTRATION_CODE_TTL}
 
 @auth.post('/register', status_code=201)
 def register(
@@ -473,6 +519,23 @@ def register(
         raise HTTPException(429, "Çok fazla kayıt denemesi. Daha sonra tekrar deneyin.")
     if not any(char in string.punctuation for char in raw.password):
         raise HTTPException(422, "Parola en az bir özel karakter içermelidir.")
+
+    if REGISTER_SWAGGER_DEMO:
+        if raw.verification_code is None:
+            raise HTTPException(status_code=422, detail="E-posta onay kodu gerekli.")
+
+        key = registration_code_key(raw.email)
+
+        try:
+            with redis_client.pipeline(transaction=True) as pipeline:
+                expected_code, _ = pipeline.get(key).delete(key).execute()
+        except redis.RedisError as exc:
+            raise HTTPException(status_code=503, detail="Onay kodu doğrulanamadı.") from exc
+
+        if expected_code is None or not secrets.compare_digest(
+            expected_code, raw.verification_code
+        ):
+            raise HTTPException(status_code=422, detail="Kod hatalı veya süresi dolmuş.")
 
     try:
         create_user_db(
